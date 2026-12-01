@@ -96,7 +96,7 @@ const (
 	ipQuiet       = 4000            // 500 ms of agent silence counts as having stopped
 	ipEarly       = 2400            // quiet must start 300 ms before the utterance's own end to be the caller's doing
 	ipListenAfter = 2 * time.Second // after the utterance's own end, for a late stop or event
-	ipGap         = 6               // 120 ms of silence is a pause between sentences
+	ipGap         = 3               // 60 ms of silence can be the pause between the lead and the body
 )
 
 // Steps:
@@ -138,8 +138,9 @@ func TestBench_Interrupt(t *testing.T) {
 
 	s = Step(t, "calibrate")
 	cals := map[string]ipCal{}
+	bad := map[string]string{} // utterance -> why it could not be calibrated; its trials are written as errors
 	for _, tr := range trials {
-		if _, ok := cals[tr.utt.ID]; ok {
+		if _, ok := cals[tr.utt.ID]; ok || bad[tr.utt.ID] != "" {
 			continue
 		}
 		var c ipCal
@@ -147,16 +148,27 @@ func TestBench_Interrupt(t *testing.T) {
 		// a subtest, so the call's timeout ends with the call and not with the whole bench
 		t.Run("calibrate/"+tr.utt.ID, func(t *testing.T) { c, err = ipCalibrate(t, tr.utt) })
 		if err != nil {
-			s.Fatalf("calibrate %s: %v", tr.utt.ID, err)
+			s.Logf("calibrate %s FAILED, its trials are skipped: %v", tr.utt.ID, err)
+			bad[tr.utt.ID] = "calibration: " + err.Error()
+			continue
 		}
 		s.Logf("%s: body from %.2f s to %.2f s", tr.utt.ID, float64(c.bodyStart)/8000, float64(c.end)/8000)
 		cals[tr.utt.ID] = c
 	}
 	s.Done()
 
+	if len(cals) == 0 {
+		s.Fatalf("no utterance could be calibrated")
+	}
 	for _, tr := range trials {
 		for _, c := range configs {
 			tr, c := tr, c
+			if why := bad[tr.utt.ID]; why != "" {
+				writeBench(write, ipResult{Config: c, Speaker: tr.clip.Speaker, Clip: tr.clip.Clip, ClipKind: tr.clip.Kind,
+					Utterance: tr.utt.ID, AgentKind: tr.utt.Kind, At: tr.at, Expect: tr.expect, Soft: tr.soft,
+					SoundMs: tr.clip.SoundMs, Error: why})
+				continue
+			}
 			t.Run(fmt.Sprintf("%s/%s/%s/%s@%g", c, tr.clip.Speaker, tr.utt.ID, tr.clip.Clip, tr.at), func(t *testing.T) {
 				t.Parallel()
 				r := ipResult{Config: c, Speaker: tr.clip.Speaker, Clip: tr.clip.Clip, ClipKind: tr.clip.Kind,
@@ -325,15 +337,19 @@ func ipCalibrate(t *testing.T, u ipUtterance) (ipCal, error) {
 	if u.Lead == "" {
 		return c, nil
 	}
+	// The lead ends at the longest pause near its share of the text. A fast voice
+	// leaves under 120 ms there, so any pause of 60 ms or more counts and the
+	// longest wins; a fixed minimum made a 100 ms pause fail the whole utterance.
 	est := first + (last-first)*len(u.Lead)/(len(u.Lead)+len(u.Body))
-	best, quiet := -1, 0
+	span := (last - first) / 4
+	best, bestLen, quiet := -1, 0, 0
 	for i := first; i <= last; i++ {
 		if !loud[i] {
 			quiet++
 			continue
 		}
-		if quiet >= ipGap && (best < 0 || abs(i-est) < abs(best-est)) {
-			best = i
+		if quiet >= ipGap && quiet > bestLen && abs(i-est) <= span {
+			best, bestLen = i, quiet
 		}
 		quiet = 0
 	}
