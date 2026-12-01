@@ -63,8 +63,14 @@ type ipTrial struct {
 	soft   bool
 }
 
-// ipCal is one utterance as the agent speaks it, in samples from its first audio.
-type ipCal struct{ bodyStart, end int }
+// ipCal is one utterance as the agent speaks it with nobody interrupting: where the
+// body starts and ends, in samples from its first audio, and which 20 ms frames are
+// loud. A long utterance has pauses between sentences; the map is what tells a
+// pause from the agent stopping.
+type ipCal struct {
+	bodyStart, end int
+	loud           []bool
+}
 
 type ipResult struct {
 	Config       string   `json:"config"`
@@ -78,8 +84,9 @@ type ipResult struct {
 	Soft         bool     `json:"soft,omitempty"`
 	SoundMs      int      `json:"sound_ms"`
 	AgentAtOnset bool     `json:"agent_at_onset"` // the agent was audible just before the clip's sound: without it the trial tested nothing
+	Aligned      float64  `json:"aligned"`        // share of 20 ms frames before the clip where this call matches the calibration call: low means the timing below is not to be trusted
 	Interrupted  bool     `json:"interrupted"`    // the agent reported user_interruption
-	QuietMs      *float64 `json:"quiet_ms"`       // clip sound start -> start of the agent's first 500 ms of silence
+	QuietMs      *float64 `json:"quiet_ms"`       // clip sound start -> start of the first 500 ms where the agent is silent and the calibration call was speaking
 	EndMs        float64  `json:"end_ms"`         // clip sound start -> where the utterance ends if left alone (from calibration)
 	Stopped      bool     `json:"stopped"`        // interrupted, or quiet well before the utterance's own end
 	Error        string   `json:"error,omitempty"`
@@ -135,7 +142,10 @@ func TestBench_Interrupt(t *testing.T) {
 		if _, ok := cals[tr.utt.ID]; ok {
 			continue
 		}
-		c, err := ipCalibrate(t, tr.utt)
+		var c ipCal
+		var err error
+		// a subtest, so the call's timeout ends with the call and not with the whole bench
+		t.Run("calibrate/"+tr.utt.ID, func(t *testing.T) { c, err = ipCalibrate(t, tr.utt) })
 		if err != nil {
 			s.Fatalf("calibrate %s: %v", tr.utt.ID, err)
 		}
@@ -311,7 +321,7 @@ func ipCalibrate(t *testing.T, u ipUtterance) (ipCal, error) {
 			last = i
 		}
 	}
-	c := ipCal{end: (last+1)*160 - on}
+	c := ipCal{end: (last+1)*160 - on, loud: loud[first : last+1]}
 	if u.Lead == "" {
 		return c, nil
 	}
@@ -371,7 +381,7 @@ func ipOneCall(t *testing.T, config, wav string, tr ipTrial, cal ipCal, r *ipRes
 	}
 	// start sending so that the clip's sound, not its lead-in silence, lands at the chosen point of the body
 	lead := *tr.clip.OnsetMs * 8
-	target := on + cal.bodyStart + int(tr.at*float64(cal.end-cal.bodyStart))
+	target := on + ipPlace(cal, cal.bodyStart+int(tr.at*float64(cal.end-cal.bodyStart)))
 	if err := benchWaitSamples(ctx, rec, target-lead); err != nil {
 		return err
 	}
@@ -396,12 +406,64 @@ func ipOneCall(t *testing.T, config, wav string, tr ipTrial, cal ipCal, r *ipRes
 	}
 	r.AgentAtOnset = benchOnset(pcm[:sound*2], sound-1600) >= 0
 	r.EndMs = float64(end-sound) / 8
-	q := benchQuietFrom(pcm, sound, ipQuiet)
+	var got []bool
+	if on/160 < len(pcm)/320 {
+		got = ipLoud(pcm[on/160*320:])
+	}
+	at := (sound - on) / 160
+	same := 0
+	for f := 0; f < at && f < len(got) && f < len(cal.loud); f++ {
+		if got[f] == cal.loud[f] {
+			same++
+		}
+	}
+	if at > 0 {
+		r.Aligned = math.Round(float64(same)/float64(at)*100) / 100
+	}
+	q := ipStopFrame(got, cal.loud, at)
 	if q >= 0 {
-		ms := float64(q-sound) / 8
+		ms := float64(q-at) * 20
 		r.QuietMs = &ms
 	}
 	r.Interrupted = len(findAgentEvents(DrainCallbacks(sess, time.Second), "user_interruption")) > 0
-	r.Stopped = r.Interrupted || (q >= 0 && q < end-ipEarly)
+	r.Stopped = r.Interrupted || (q >= 0 && q*160 < cal.end-ipEarly)
 	return nil
+}
+
+// ipPlace moves a point of the utterance (samples from its first audio) forward to
+// where the calibration call is speaking from 200 ms before to 500 ms after, so a
+// clip never starts in a pause between sentences. It looks at most 2 s ahead.
+func ipPlace(cal ipCal, at int) int {
+	for f := at / 160; f < at/160+100 && f+25 < len(cal.loud); f++ {
+		ok := f >= 10
+		for k := f - 10; ok && k < f+25; k++ {
+			ok = cal.loud[k]
+		}
+		if ok {
+			return f * 160
+		}
+	}
+	return at
+}
+
+// ipStopFrame is the first frame at or after from where the agent is silent for
+// 500 ms while the calibration call was speaking for most of that time: the agent
+// stopped, it is not a pause in the sentence. -1 when it never does.
+func ipStopFrame(got, cal []bool, from int) int {
+	const win = ipQuiet / 160
+	for f := from; f+win <= len(got) && f+win <= len(cal); f++ {
+		g, c := 0, 0
+		for k := f; k < f+win; k++ {
+			if got[k] {
+				g++
+			}
+			if cal[k] {
+				c++
+			}
+		}
+		if g == 0 && c >= win*6/10 {
+			return f
+		}
+	}
+	return -1
 }
