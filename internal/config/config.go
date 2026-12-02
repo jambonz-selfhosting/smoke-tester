@@ -706,7 +706,7 @@ func parse() (*Settings, error) {
 		StudioEmail:              os.Getenv("STUDIO_EMAIL"),
 		StudioPassword:           os.Getenv("STUDIO_PASSWORD"),
 		GeminiAPIKey:             os.Getenv("GEMINI_API_KEY"),
-		GptLiveModel:             firstNonEmpty(os.Getenv("GPTLIVE_MODEL"), "gpt-live-1"),
+		GptLiveModel:             firstNonEmpty(os.Getenv("GPTLIVE_MODEL"), "gpt-live-1.1"),
 		GptLiveHost:              os.Getenv("GPTLIVE_HOST"),
 		GptLivePath:              os.Getenv("GPTLIVE_PATH"),
 		GptLiveDelegationModel:   firstNonEmpty(os.Getenv("GPTLIVE_DELEGATION_MODEL"), "gpt-5.5"),
