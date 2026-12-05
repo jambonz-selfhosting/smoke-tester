@@ -243,3 +243,7 @@ func TestVerb_Transcribe_Xai(t *testing.T) {
 	_ = call.Hangup()
 	s.Done()
 }
+
+// xaiSttModel is the xAI transcription model the model-pinning test asserts
+// against. Left unset in the other tests so they ride xAI's own default.
+const xaiSttModel = "grok-voice-transcribe-2.0"

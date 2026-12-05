@@ -1,0 +1,218 @@
+// gather / transcribe / agent with STT vendor "kugelaudio" (kugel-ear-1); pass without exercising it when KUGELAUDIO_API_KEY is unset.
+//
+// Not parallel, so these tests don't share the account with the KugelAudio TTS
+// and noise isolation tests running at the same time.
+package verbs
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jambonz-selfhosting/smoke-tester/internal/tts"
+	"github.com/jambonz-selfhosting/smoke-tester/internal/webhook"
+)
+
+func kugelaudioSttReady(t *testing.T) bool {
+	t.Helper()
+	if !cfg.HasKugelaudio() || kugelaudioSttLabel == "" {
+		t.Log("KUGELAUDIO_API_KEY not set — passing without exercising kugelaudio STT")
+		return false
+	}
+	return true
+}
+
+// kugelaudioGather runs one gather with recognizer, plays wavPath, and returns
+// the recognized transcript ("" when the action has none).
+func kugelaudioGather(t *testing.T, recognizer map[string]any, wavPath string) string {
+	t.Helper()
+	requireWebhook(t)
+	ctx := WithTimeout(t, 90*time.Second)
+	uas := claimUAS(t, ctx)
+	_, sess := claimSession(t)
+
+	s := Step(t, "script-gather-speech-kugelaudio")
+	actionURL := SessionURL(sess, "gather")
+	sess.ScriptCallHook(WithWarmupScript(webhook.Script{
+		V("gather",
+			"input", []any{"speech"},
+			"timeout", 15,
+			"actionHook", actionURL,
+			"recognizer", recognizer),
+		// keep the call up while a long clip is still streaming; the test hangs up
+		V("pause", "length", 20),
+	}))
+	SessionAckEmpty(sess, "gather")
+	s.Done()
+
+	s = Step(t, "place-call")
+	call := placeWebhookCallTo(ctx, t, uas, sess, withTimeLimit(60))
+	s.Done()
+
+	s = Step(t, "answer-and-silence")
+	if err := call.Answer(); err != nil {
+		s.Fatalf("Answer: %v", err)
+	}
+	if err := call.SendSilence(); err != nil {
+		s.Fatalf("SendSilence: %v", err)
+	}
+	s.Done()
+
+	WaitFor(t, "wait-for-recognizer", RecognizerArmDelayLong)
+
+	s = Step(t, "send-wav")
+	if err := call.SendWAV(wavPath); err != nil {
+		s.Fatalf("SendWAV(%s): %v", wavPath, err)
+	}
+	if err := call.SendSilence(); err != nil {
+		s.Fatalf("SendSilence (post): %v", err)
+	}
+	s.Done()
+
+	s = Step(t, "wait-action-gather-callback")
+	waitCtx, wcancel := context.WithTimeout(ctx, 45*time.Second)
+	defer wcancel()
+	cb, err := sess.WaitCallbackFor(waitCtx, "action/gather")
+	if err != nil {
+		s.Fatalf("WaitCallbackFor action/gather: %v", err)
+	}
+	s.Logf("action/gather body: %s", string(cb.Body))
+	s.Done()
+
+	_ = call.Hangup()
+	return extractTranscript(cb)
+}
+
+// TestVerb_Gather_Speech_Kugelaudio — gather input=[speech] on kugelaudio returns the spoken phrase.
+//
+// Steps:
+//   - script-gather-speech-kugelaudio
+//   - place-call
+//   - answer-and-silence
+//   - wait-for-recognizer
+//   - send-wav
+//   - wait-action-gather-callback
+//   - assert-transcript
+func TestVerb_Gather_Speech_Kugelaudio(t *testing.T) {
+	if !kugelaudioSttReady(t) {
+		return
+	}
+	transcript := kugelaudioGather(t, map[string]any{
+		"vendor":   "kugelaudio",
+		"label":    kugelaudioSttLabel,
+		"language": "en-US",
+	}, resolveFixture(t, speechWAV))
+	assertHits(t, transcript, 1, "sun", "shining")
+}
+
+// TestVerb_Transcribe_Kugelaudio — transcribe on kugelaudio posts the utterance to transcriptionHook.
+//
+// Steps:
+//   - script-transcribe-pause-hangup-kugelaudio
+//   - place-call
+//   - answer-and-silence
+//   - wait-for-recognizer
+//   - send-wav
+//   - post-speech-silence
+//   - collect-transcription-hook
+//   - assert-transcript
+//   - hangup
+func TestVerb_Transcribe_Kugelaudio(t *testing.T) {
+	if !kugelaudioSttReady(t) {
+		return
+	}
+
+	requireWebhook(t)
+	ctx := WithTimeout(t, 90*time.Second)
+	uas := claimUAS(t, ctx)
+
+	_, sess := claimSession(t)
+
+	s := Step(t, "script-transcribe-pause-hangup-kugelaudio")
+	transcriptionURL := SessionURL(sess, "transcription")
+	sess.ScriptCallHook(WithWarmupScript(webhook.Script{
+		V("transcribe",
+			"transcriptionHook", transcriptionURL,
+			"recognizer", map[string]any{
+				"vendor":          "kugelaudio",
+				"label":           kugelaudioSttLabel,
+				"language":        "en-US",
+				"singleUtterance": true,
+			}),
+		V("pause", "length", 15),
+		V("hangup"),
+	}))
+	SessionAckEmpty(sess, "transcription")
+	s.Done()
+
+	s = Step(t, "place-call")
+	call := placeWebhookCallTo(ctx, t, uas, sess, withTimeLimit(60))
+	s.Done()
+
+	s = Step(t, "answer-and-silence")
+	if err := call.Answer(); err != nil {
+		s.Fatalf("Answer: %v", err)
+	}
+	if err := call.SendSilence(); err != nil {
+		s.Fatalf("SendSilence: %v", err)
+	}
+	s.Done()
+
+	WaitFor(t, "wait-for-recognizer", RecognizerArmDelayLong)
+
+	s = Step(t, "send-wav")
+	wavPath, err := tts.EnsureWAV(ctx, "testdata/transcribe", transcribeText, tts.PromptOptions{
+		Model: "aura-asteria-en",
+	})
+	if err != nil {
+		s.Fatalf("EnsureWAV: %v", err)
+	}
+	if err := call.SendWAV(wavPath); err != nil {
+		s.Fatalf("SendWAV: %v", err)
+	}
+	s.Done()
+
+	s = Step(t, "post-speech-silence")
+	if err := call.SendSilence(); err != nil {
+		s.Fatalf("post-SendSilence: %v", err)
+	}
+	s.Done()
+
+	s = Step(t, "collect-transcription-hook")
+	deadline := time.Now().Add(30 * time.Second)
+	var parts []string
+	transcript := ""
+	for time.Now().Before(deadline) {
+		for _, sess := range sessionsToDrain(sess) {
+			if cb, err := tryPop(sess); err == nil {
+				if cb.Hook != "action/transcription" {
+					continue
+				}
+				s.Logf("action/transcription body: %s", string(cb.Body))
+				if seg := strings.ToLower(extractTranscript(cb)); seg != "" {
+					parts = append(parts, seg)
+					transcript = strings.Join(parts, " ")
+				}
+			}
+		}
+		if transcript != "" && transcriptHits(transcript) >= 2 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	s.Done()
+
+	s = Step(t, "assert-transcript")
+	if transcript == "" {
+		s.Fatalf("no transcript received within timeout")
+	}
+	if hits := transcriptHits(transcript); hits < 2 {
+		s.Errorf("transcript %q matched only %d of %v; want >= 2", transcript, hits, transcribeWords)
+	}
+	s.Done()
+
+	s = Step(t, "hangup")
+	_ = call.Hangup()
+	s.Done()
+}
