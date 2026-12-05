@@ -579,7 +579,12 @@ func WaitFor(t *testing.T, name string, d time.Duration) {
 // 14-field ApplicationCreate body.
 func provisionWebhookApp(t *testing.T, ctx context.Context, suffix string) string {
 	t.Helper()
-	return client.ManagedApplication(t, ctx, provision.ApplicationCreate{
+	return client.ManagedApplication(t, ctx, webhookAppBody(suffix))
+}
+
+// webhookAppBody is the application provisionWebhookApp creates.
+func webhookAppBody(suffix string) provision.ApplicationCreate {
+	return provision.ApplicationCreate{
 		Name:       provision.Name(suffix),
 		AccountSID: suite.AccountSID,
 		CallHook: provision.Webhook{
@@ -596,7 +601,7 @@ func provisionWebhookApp(t *testing.T, ctx context.Context, suffix string) strin
 		SpeechRecognizerVendor:   "deepgram",
 		SpeechRecognizerLabel:    deepgramLabel,
 		SpeechRecognizerLanguage: "en-US",
-	})
+	}
 }
 
 // HangupAndWaitEnded hangs the call up (best-effort) and blocks for up
