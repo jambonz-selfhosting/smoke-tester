@@ -131,6 +131,9 @@ type Settings struct {
 	// without exercising it — see HasPaxa.
 	PaxaAPIKey string
 
+	// Optional — Ultravox API key for the ultravox llm verb — see HasUltravox.
+	UltravoxAPIKey string
+
 	// Optional — Sarvam AI API key (TTS and realtime STT). Unset = the sarvam
 	// tests pass without exercising it — see HasSarvam.
 	SarvamAPIKey string
@@ -442,6 +445,9 @@ func (s *Settings) HasMistral() bool { return s.MistralAPIKey != "" }
 // Optional: when the key is unset those tests pass without exercising paxa.
 func (s *Settings) HasPaxa() bool { return s.PaxaAPIKey != "" }
 
+// HasUltravox reports whether the Ultravox S2S tests can run.
+func (s *Settings) HasUltravox() bool { return s.UltravoxAPIKey != "" }
+
 // HasSarvam reports whether the sarvam STT and TTS tests can run.
 // Optional: when the key is unset those tests pass without exercising sarvam.
 func (s *Settings) HasSarvam() bool { return s.SarvamAPIKey != "" }
@@ -661,6 +667,7 @@ func parse() (*Settings, error) {
 		GradiumAPIKey:            os.Getenv("GRADIUM_API_KEY"),
 		MistralAPIKey:            os.Getenv("MISTRAL_API_KEY"),
 		PaxaAPIKey:               os.Getenv("PAXA_API_KEY"),
+		UltravoxAPIKey:           os.Getenv("ULTRAVOX_API_KEY"),
 		SarvamAPIKey:             os.Getenv("SARVAM_API_KEY"),
 		SmallestaiAPIKey:         os.Getenv("SMALLESTAI_API_KEY"),
 		AzureopenaiAPIKey:        os.Getenv("AZUREOPENAI_API_KEY"),
