@@ -218,6 +218,11 @@ var (
 	groqLabel string
 	groqSID   string
 
+	// openai TTS credentials (default model + an unknown one), only with OPENAI_API_KEY.
+	whisperLabel    string
+	whisperSID      string
+	whisperBadModel string
+
 	// hume TTS-only speech credential, provisioned only when HUME_API_KEY is set.
 	humeLabel string
 	humeSID   string
@@ -728,6 +733,13 @@ func TestMain(m *testing.M) {
 	} else {
 		log.Printf("tests/verbs: OPENAI_API_KEY not set — openai STT tests will pass without exercising openai")
 	}
+	// openai TTS (vendor whisper) credentials: a good one and one with a model OpenAI rejects
+	if cfg.HasOpenAI() {
+		if err := provisionWhisperCredentials(); err != nil {
+			log.Fatalf("tests/verbs: whisper credential provisioning failed: %v", err)
+		}
+		log.Printf("tests/verbs: whisper credential label=%s sid=%s", whisperLabel, whisperSID)
+	}
 
 	// 3f. google/gemini STT speech credential — optional. Only provisioned
 	// when GEMINI_API_KEY (plus a service-account key) is set; otherwise the
@@ -793,6 +805,7 @@ func TestMain(m *testing.M) {
 	teardownKokoroCredential()
 	teardownVakyamCredential()
 	teardownGroqCredential()
+	teardownWhisperCredentials()
 	teardownHumeCredential()
 	teardownInworldCredential()
 	teardownSonioxCredential()
@@ -1850,6 +1863,46 @@ func teardownVakyamCredential() {
 	defer cancel()
 	if err := client.DeleteAccountSpeechCredential(ctx, suite.AccountSID, vakyamSID); err != nil {
 		log.Printf("tests/verbs: cleanup: delete vakyam credential %s: %v", vakyamSID, err)
+	}
+}
+
+// provisionWhisperCredentials creates the openai TTS credential on the
+// default model, and a second one whose model OpenAI does not know.
+func provisionWhisperCredentials() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	create := func(label, model string) (string, error) {
+		return client.CreateAccountSpeechCredential(ctx, suite.AccountSID, provision.SpeechCredentialCreate{
+			Vendor:    "whisper",
+			Label:     label,
+			APIKey:    cfg.OpenAIAPIKey,
+			ModelID:   model,
+			UseForTTS: true,
+		})
+	}
+	whisperLabel = provision.Name("whisper")
+	sid, err := create(whisperLabel, "gpt-realtime-2.1-mini")
+	if err != nil {
+		return err
+	}
+	whisperSID = sid
+	if whisperBadModel, err = create(provision.Name("whisper-bad"), "gpt-realtime-nope"); err != nil {
+		teardownWhisperCredentials() // log.Fatalf skips the suite teardown
+		return err
+	}
+	return nil
+}
+
+func teardownWhisperCredentials() {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	for _, sid := range []string{whisperSID, whisperBadModel} {
+		if sid == "" {
+			continue
+		}
+		if err := client.DeleteAccountSpeechCredential(ctx, suite.AccountSID, sid); err != nil {
+			log.Printf("tests/verbs: cleanup: delete whisper credential %s: %v", sid, err)
+		}
 	}
 }
 
