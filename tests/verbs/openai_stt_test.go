@@ -54,6 +54,21 @@ func serverEndpointedRecognizer() map[string]any {
 	}
 }
 
+// gptTranscribeRecognizer is the default model since whisper-1 and
+// gpt-4o-transcribe shut down (2027-02-26): server VAD, plus the keywords and
+// languages list gpt-live-transcribe introduced.
+func gptTranscribeRecognizer() map[string]any {
+	return map[string]any{
+		"vendor": "openai",
+		"label":  openaiLabel,
+		"openaiOptions": map[string]any{
+			"model":     "gpt-transcribe",
+			"keywords":  []any{"jambonz", "shining"},
+			"languages": []any{"en"},
+		},
+	}
+}
+
 // Stream the fixture WAV ("The sun is shining.") into `gather input=[speech]`
 // on gpt-live-transcribe. Receiving a final transcript at all is the assertion
 // that matters — see the file header.
@@ -63,9 +78,32 @@ func TestVerb_Gather_Speech_OpenAI_LiveTranscribe(t *testing.T) {
 
 func gatherWithOpenaiRecognizer(t *testing.T, buildRecognizer func() map[string]any) {
 	t.Helper()
+	cb, ok := openaiGather(t, buildRecognizer, true)
+	if !ok {
+		return
+	}
+	s := Step(t, "assert-transcript")
+	transcript := extractTranscript(cb)
+	if transcript == "" {
+		s.Fatalf("no transcript in action/gather payload — on a client-endpointed "+
+			"model this means the turn was never committed, so openai never "+
+			"finalized it: %s", string(cb.Body))
+	}
+	s.Logf("recognized: %q", transcript)
+	normalized := strings.ToLower(transcript)
+	if !strings.Contains(normalized, "sun") && !strings.Contains(normalized, "shining") {
+		s.Errorf("transcript %q matched neither sun nor shining", transcript)
+	}
+	s.Done()
+}
+
+// openaiGather runs gather (streaming the fixture when speak is set) and returns
+// its action callback; ok is false when openai is not configured.
+func openaiGather(t *testing.T, buildRecognizer func() map[string]any, speak bool) (webhook.Callback, bool) {
+	t.Helper()
 	if !cfg.HasOpenAI() || openaiLabel == "" {
 		t.Log("OPENAI_API_KEY not set — passing without exercising openai STT")
-		return
+		return webhook.Callback{}, false
 	}
 
 	t.Parallel()
@@ -81,8 +119,7 @@ func gatherWithOpenaiRecognizer(t *testing.T, buildRecognizer func() map[string]
 	if err != nil {
 		s.Fatalf("read truth transcript: %v", err)
 	}
-	truth := strings.ToLower(strings.TrimSpace(string(truthBytes)))
-	s.Logf("ground truth: %q", truth)
+	s.Logf("ground truth: %q", strings.ToLower(strings.TrimSpace(string(truthBytes))))
 	s.Done()
 
 	s = Step(t, "script-gather-speech-openai")
@@ -118,19 +155,21 @@ func gatherWithOpenaiRecognizer(t *testing.T, buildRecognizer func() map[string]
 	time.Sleep(RecognizerArmDelayLong)
 	s.Done()
 
-	s = Step(t, "send-wav")
-	if err := call.SendWAV(wavPath); err != nil {
-		s.Fatalf("SendWAV(%s): %v", wavPath, err)
-	}
-	s.Done()
+	if speak {
+		s = Step(t, "send-wav")
+		if err := call.SendWAV(wavPath); err != nil {
+			s.Fatalf("SendWAV(%s): %v", wavPath, err)
+		}
+		s.Done()
 
-	s = Step(t, "post-speech-silence")
-	// The local endpointer needs trailing silence to end the turn; without it the
-	// final transcript arrives only at teardown, after gather gave up.
-	if err := call.SendSilence(); err != nil {
-		s.Fatalf("SendSilence (post): %v", err)
+		s = Step(t, "post-speech-silence")
+		// The local endpointer needs trailing silence to end the turn; without it the
+		// final transcript arrives only at teardown, after gather gave up.
+		if err := call.SendSilence(); err != nil {
+			s.Fatalf("SendSilence (post): %v", err)
+		}
+		s.Done()
 	}
-	s.Done()
 
 	s = Step(t, "wait-action-gather-callback")
 	waitCtx, wcancel := context.WithTimeout(ctx, 45*time.Second)
@@ -142,23 +181,10 @@ func gatherWithOpenaiRecognizer(t *testing.T, buildRecognizer func() map[string]
 	s.Logf("action/gather body: %s", string(cb.Body))
 	s.Done()
 
-	s = Step(t, "assert-transcript")
-	transcript := extractTranscript(cb)
-	if transcript == "" {
-		s.Fatalf("no transcript in action/gather payload — on a client-endpointed "+
-			"model this means the turn was never committed, so openai never "+
-			"finalized it: %s", string(cb.Body))
-	}
-	s.Logf("recognized: %q", transcript)
-	normalized := strings.ToLower(transcript)
-	if !strings.Contains(normalized, "sun") && !strings.Contains(normalized, "shining") {
-		s.Errorf("transcript %q matched neither sun nor shining (truth=%q)", transcript, truth)
-	}
-	s.Done()
-
 	s = Step(t, "hangup")
 	_ = call.Hangup()
 	s.Done()
+	return cb, true
 }
 
 // Continuous STT on gpt-live-transcribe, where a missing turn commit hurts most:
