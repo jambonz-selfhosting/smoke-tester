@@ -19,8 +19,8 @@ import (
 // TestGatewayInactive_Inbound — an inbound carrier gateway set inactive takes that
 // source IP out of service: INVITEs to the carrier's DIDs get 503 and OPTIONS get 503
 // whatever the R-URI, unless another carrier still has an active gateway on the IP.
-// Needs the SBC started with JAMBONES_INBOUND_GATEWAY_INACTIVE=enforce on both inbound
-// and sbc-sip-sidecar (short _REFRESH helps); runs only with SMOKE_GATEWAY_INACTIVE=1.
+// Needs the SBC started with JAMBONES_ENABLE_INACTIVE_GATEWAY_BLOCKING=true on both inbound
+// and sbc-sip-sidecar (a short JAMBONES_INACTIVE_GATEWAY_REFRESH helps); runs only with SMOKE_GATEWAY_INACTIVE=1.
 // Not parallel: the gateways are the tester's own IP.
 //
 // Steps:
@@ -37,7 +37,7 @@ import (
 //  10. options-ip-active — OPTIONS sip:<sbc ip>: 200
 func TestGatewayInactive_Inbound(t *testing.T) {
 	if os.Getenv("SMOKE_GATEWAY_INACTIVE") != "1" {
-		t.Skip("SMOKE_GATEWAY_INACTIVE=1 not set (needs the SBC in enforce mode)")
+		t.Skip("SMOKE_GATEWAY_INACTIVE=1 not set (needs inactive gateway blocking enabled on the SBC)")
 	}
 	requireWebhook(t)
 	if cfg.SBCPublicIP == nil {
