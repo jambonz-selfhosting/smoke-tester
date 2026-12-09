@@ -68,7 +68,7 @@ Spec source: `fern/apis/platform/platform.yaml`. Every response body is contract
 | # | Area | Path | Feature | Contract | Schema source | Notes |
 |---|---|---|---|---|---|---|
 | 2.1 | PUT — Application, VoipCarrier, Account | (per-resource) | ☑ | ☑ | local | Uses dedicated `*Update` structs (no primary-key in body). **Drift**: PUT rejects immutable primary-key fields with 400. |
-| 2.1b | PUT — PhoneNumber, SipGateway | `/SipGateways/{sid}` | ◐ | ☐ | — | SipGateway `is_active` PUT exercised by `TestGatewayInactive_Inbound` (detail, `SMOKE_GATEWAY_INACTIVE=1`): inactive inbound gateway gets 503 on INVITE and on OPTIONS to the sip realm, 200 again after PUT `is_active=true`. PhoneNumber PUT still deferred. |
+| 2.1b | PUT — PhoneNumber, SipGateway | `/SipGateways/{sid}` | ◐ | ☐ | — | SipGateway `is_active` PUT exercised by `TestGatewayInactive_Inbound` (detail, `SMOKE_GATEWAY_INACTIVE=1`): inactive inbound gateway gets 503 on INVITE and on OPTIONS (any R-URI), OPTIONS 200 while another carrier is active on the same IP, 200 again after PUT `is_active=true`. PhoneNumber PUT still deferred. |
 | 2.2 | Bulk create edges | `/LcrRoutes`, `/LcrCarrierSetEntries`, `/GoogleCustomVoices` | ⊘ | ⊘ | — | Deferred (from Tier 1 too). Swagger/live mismatch on LcrRoutes POST needs investigation of `/Lcrs/{sid}/Routes`. |
 | 2.3 | RecentCalls | `/Accounts/{sid}/RecentCalls` | ☑ | ☑ | local | Paginated. **Drift**: `total`/`page`/`batch` come back as strings not integers; `batch` may be omitted. Handled via `IntField` + relaxed schema. |
 | 2.4 | Alerts | `/Accounts/{sid}/Alerts` | ☑ | ☑ | local | Paginated, same envelope as RecentCalls. |
