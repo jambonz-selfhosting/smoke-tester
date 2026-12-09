@@ -106,3 +106,12 @@ func (c *Client) ManagedSipGateway(t *testing.T, ctx context.Context, body SipGa
 	})
 	return sid
 }
+
+type SipGatewayUpdate struct {
+	IsActive *bool `json:"is_active,omitempty"`
+}
+
+func (c *Client) UpdateSipGateway(ctx context.Context, sid string, body SipGatewayUpdate) error {
+	_, err := c.Request(ctx, http.MethodPut, "/SipGateways/"+sid, body, "", http.StatusNoContent)
+	return err
+}
