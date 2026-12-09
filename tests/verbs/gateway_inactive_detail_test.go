@@ -20,7 +20,8 @@ import (
 // source IP out of service: INVITEs get 503, OPTIONS to the account's sip realm get
 // 503, OPTIONS to the SBC IP stay 200. Setting it active again restores both.
 // Needs the SBC started with JAMBONES_INBOUND_GATEWAY_INACTIVE=enforce and
-// JAMBONES_OPTIONS_GATEWAY_INACTIVE=enforce (short _REFRESH helps).
+// JAMBONES_OPTIONS_GATEWAY_INACTIVE=enforce (short _REFRESH helps); runs only
+// with SMOKE_GATEWAY_INACTIVE=1. Not parallel: the gateway is the tester's own IP.
 //
 // Steps:
 //  1. learn-public-ip — OPTIONS to the SBC, read received= off the Via
@@ -32,6 +33,9 @@ import (
 //  7. invite-active — INVITE reaches the app: 486
 //  8. options-realm-active — OPTIONS sip:<realm>: 200
 func TestGatewayInactive_Inbound(t *testing.T) {
+	if os.Getenv("SMOKE_GATEWAY_INACTIVE") != "1" {
+		t.Skip("SMOKE_GATEWAY_INACTIVE=1 not set (needs the SBC in enforce mode)")
+	}
 	requireWebhook(t)
 	if cfg.SBCPublicIP == nil {
 		t.Skip("JAMBONZ_SBC_PUBLIC_IP not set")
@@ -51,7 +55,7 @@ func TestGatewayInactive_Inbound(t *testing.T) {
 		publicIP = jsip.ReceivedIP(res)
 	}
 	if publicIP == "" {
-		s.Fatalf("no Via received= on the OPTIONS response; set SMOKE_PUBLIC_IP")
+		s.Fatalf("no public IP on the OPTIONS response Via; set SMOKE_PUBLIC_IP")
 	}
 	s.Logf("tester public IP %s", publicIP)
 	s.Done()
@@ -101,14 +105,14 @@ func TestGatewayInactive_Inbound(t *testing.T) {
 	s.Done()
 
 	s = Step(t, "options-realm-inactive")
-	if code := waitOptionsStatus(ctx, uas, realmURI, 503, 90*time.Second); code != 503 {
-		s.Fatalf("OPTIONS %s: got %d, want 503", realmURI, code)
+	if code, err := waitOptionsStatus(ctx, uas, realmURI, 503, 90*time.Second); code != 503 {
+		s.Fatalf("OPTIONS %s: got %d (%v), want 503", realmURI, code, err)
 	}
 	s.Done()
 
 	s = Step(t, "options-ip")
-	if code := optionsStatus(ctx, uas, sbcURI); code != 200 {
-		s.Fatalf("OPTIONS %s: got %d, want 200 (only the realm is checked)", sbcURI, code)
+	if code, err := optionsStatus(ctx, uas, sbcURI); code != 200 {
+		s.Fatalf("OPTIONS %s: got %d (%v), want 200 (only the realm is checked)", sbcURI, code, err)
 	}
 	s.Done()
 
@@ -127,8 +131,8 @@ func TestGatewayInactive_Inbound(t *testing.T) {
 	s.Done()
 
 	s = Step(t, "options-realm-active")
-	if code := waitOptionsStatus(ctx, uas, realmURI, 200, 90*time.Second); code != 200 {
-		s.Fatalf("OPTIONS %s after activate: got %d, want 200", realmURI, code)
+	if code, err := waitOptionsStatus(ctx, uas, realmURI, 200, 90*time.Second); code != 200 {
+		s.Fatalf("OPTIONS %s after activate: got %d (%v), want 200", realmURI, code, err)
 	}
 	s.Done()
 }
@@ -152,26 +156,30 @@ func inviteStatus(t *testing.T, ctx context.Context, uas *UAS, dest string, opts
 	return nil
 }
 
-func optionsStatus(ctx context.Context, uas *UAS, dest string) int {
+// optionsStatus returns the final status, or 0 and the transport error.
+func optionsStatus(ctx context.Context, uas *UAS, dest string) (int, error) {
 	octx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	res, err := uas.Stack.Options(octx, dest, "tcp")
 	if err != nil {
-		return 0
+		return 0, err
 	}
-	return res.StatusCode
+	return res.StatusCode, nil
 }
 
 // waitOptionsStatus polls until dest answers want: the SBC refreshes its view
 // of inactive gateways on a timer.
-func waitOptionsStatus(ctx context.Context, uas *UAS, dest string, want int, max time.Duration) int {
+func waitOptionsStatus(ctx context.Context, uas *UAS, dest string, want int, max time.Duration) (int, error) {
 	deadline := time.Now().Add(max)
-	code := 0
 	for {
-		code = optionsStatus(ctx, uas, dest)
-		if code == want || time.Now().After(deadline) || ctx.Err() != nil {
-			return code
+		code, err := optionsStatus(ctx, uas, dest)
+		if code == want || time.Now().After(deadline) {
+			return code, err
 		}
-		time.Sleep(3 * time.Second)
+		select {
+		case <-ctx.Done():
+			return code, ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
 	}
 }

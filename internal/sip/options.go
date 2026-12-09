@@ -3,6 +3,7 @@ package sip
 import (
 	"context"
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/emiago/sipgo"
@@ -20,7 +21,8 @@ func (s *Stack) Options(ctx context.Context, dest, transport string) (*sip.Respo
 	if transport == "" {
 		transport = nonEmpty(s.cfg.Transport, "tcp")
 	}
-	client, err := sipgo.NewClient(s.ua)
+	// rport so a NATed tester gets received= on UDP too
+	client, err := sipgo.NewClient(s.ua, sipgo.WithClientNAT())
 	if err != nil {
 		return nil, fmt.Errorf("sip client: %w", err)
 	}
@@ -32,7 +34,8 @@ func (s *Stack) Options(ctx context.Context, dest, transport string) (*sip.Respo
 }
 
 // ReceivedIP returns the address the peer saw res's request come from: the
-// received= param on the top Via, or "" when the peer did not add one.
+// received= param on the top Via, else the Via host when it is a public IP
+// (the peer adds no received= when it matches), else "".
 func ReceivedIP(res *sip.Response) string {
 	if res == nil {
 		return ""
@@ -41,6 +44,11 @@ func ReceivedIP(res *sip.Response) string {
 	if via == nil {
 		return ""
 	}
-	ip, _ := via.Params.Get("received")
-	return ip
+	if ip, _ := via.Params.Get("received"); ip != "" {
+		return ip
+	}
+	if ip := net.ParseIP(via.Host); ip != nil && ip.To4() != nil && !ip.IsPrivate() && !ip.IsLoopback() {
+		return via.Host
+	}
+	return ""
 }
