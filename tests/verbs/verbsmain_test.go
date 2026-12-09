@@ -1041,29 +1041,30 @@ func teardownKugelaudioCredential() {
 	}
 }
 
-// provisionAssemblyaiCredential creates two TTS-only AssemblyAI credentials on
-// assemblyai-tts-1 with the same key: `it-assemblyai-<runID>` on the default
-// (US) host and `it-assemblyai-eu-<runID>` with the EU api_uri.
+// provisionAssemblyaiCredential creates two TTS-only AssemblyAI credentials
+// with the same key: `it-assemblyai-<runID>` on the default (US) host with no
+// model, so the default model is exercised, and `it-assemblyai-eu-<runID>`
+// with the EU api_uri and an explicit assemblyai-tts-1-1.
 func provisionAssemblyaiCredential() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	create := func(label, apiURI string) (string, error) {
+	create := func(label, apiURI, modelID string) (string, error) {
 		return client.CreateAccountSpeechCredential(ctx, suite.AccountSID, provision.SpeechCredentialCreate{
 			Vendor:    "assemblyai",
 			Label:     label,
 			APIKey:    cfg.AssemblyaiAPIKey,
-			ModelID:   "assemblyai-tts-1",
+			ModelID:   modelID,
 			APIURI:    apiURI,
 			UseForTTS: true,
 		})
 	}
 	var err error
 	assemblyaiLabel = "it-assemblyai-" + provision.RunID()
-	if assemblyaiSID, err = create(assemblyaiLabel, ""); err != nil {
+	if assemblyaiSID, err = create(assemblyaiLabel, "", ""); err != nil {
 		return err
 	}
 	assemblyaiEULabel = "it-assemblyai-eu-" + provision.RunID()
-	if assemblyaiEUSID, err = create(assemblyaiEULabel, "tts.eu.assemblyai.com"); err != nil {
+	if assemblyaiEUSID, err = create(assemblyaiEULabel, "tts.eu.assemblyai.com", "assemblyai-tts-1-1"); err != nil {
 		teardownAssemblyaiCredential()
 		return err
 	}
