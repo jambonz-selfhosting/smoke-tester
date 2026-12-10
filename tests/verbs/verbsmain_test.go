@@ -251,7 +251,16 @@ var (
 	geminiSID   string
 	// The live transcription model as Vertex AI publishes it; the
 	// recorded-audio sibling is a file API with no place in a call.
-	geminiSttModel = "gemini-3.5-transcribe-live-preview"
+	geminiSttModel = "gemini-3.5-transcribe-live"
+
+	// google credentials for Gemini TTS, provisioned with the gemini STT key:
+	// one on a 3.8 model (Vertex only), one on a model Vertex rejects, one
+	// without a model (standard Cloud TTS voices).
+	geminiTtsLabel      string
+	geminiTtsSID        string
+	geminiTtsBadSID     string
+	geminiTtsPlainLabel string
+	geminiTtsPlainSID   string
 
 	// speechmatics speech credential (STT-only) provisioned at TestMain IF
 	// SPEECHMATICS_API_KEY is set (optional vendor). When unset,
@@ -749,6 +758,10 @@ func TestMain(m *testing.M) {
 			log.Fatalf("tests/verbs: gemini credential provisioning failed: %v", err)
 		}
 		log.Printf("tests/verbs: gemini credential label=%s sid=%s", geminiLabel, geminiSID)
+		if err := provisionGeminiTtsCredentials(); err != nil {
+			log.Fatalf("tests/verbs: gemini tts credential provisioning failed: %v", err)
+		}
+		log.Printf("tests/verbs: gemini tts credential label=%s sid=%s", geminiTtsLabel, geminiTtsSID)
 	} else {
 		log.Printf("tests/verbs: GEMINI_KEYFILE not set — gemini STT tests will pass without exercising gemini")
 	}
@@ -806,6 +819,7 @@ func TestMain(m *testing.M) {
 	teardownVakyamCredential()
 	teardownGroqCredential()
 	teardownWhisperCredentials()
+	teardownGeminiTtsCredentials()
 	teardownHumeCredential()
 	teardownInworldCredential()
 	teardownSonioxCredential()
@@ -1891,6 +1905,55 @@ func provisionWhisperCredentials() error {
 		return err
 	}
 	return nil
+}
+
+func provisionGeminiTtsCredentials() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	create := func(label, model string) (string, error) {
+		return client.CreateAccountSpeechCredential(ctx, suite.AccountSID, provision.SpeechCredentialCreate{
+			Vendor:     "google",
+			Label:      label,
+			ServiceKey: cfg.GeminiServiceKey,
+			ModelID:    model,
+			UseForTTS:  true,
+		})
+	}
+	var err error
+	geminiTtsLabel = provision.Name("gemini-tts")
+	if geminiTtsSID, err = create(geminiTtsLabel, geminiTtsModel); err != nil {
+		return err
+	}
+	if geminiTtsBadSID, err = create(provision.Name("gemini-tts-bad"), "gemini-3.8-no-such-tts"); err != nil {
+		teardownGeminiTtsCredentials()
+		return err
+	}
+	geminiTtsPlainLabel = provision.Name("google-tts")
+	if geminiTtsPlainSID, err = create(geminiTtsPlainLabel, ""); err != nil {
+		teardownGeminiTtsCredentials()
+		return err
+	}
+	// The feature server skips a google credential that has not passed its test.
+	for _, sid := range []string{geminiTtsSID, geminiTtsPlainSID} {
+		if _, err := client.TestAccountSpeechCredentialTTS(ctx, suite.AccountSID, sid); err != nil {
+			teardownGeminiTtsCredentials()
+			return err
+		}
+	}
+	return nil
+}
+
+func teardownGeminiTtsCredentials() {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	for _, sid := range []string{geminiTtsSID, geminiTtsBadSID, geminiTtsPlainSID} {
+		if sid == "" {
+			continue
+		}
+		if err := client.DeleteAccountSpeechCredential(ctx, suite.AccountSID, sid); err != nil {
+			log.Printf("tests/verbs: cleanup: delete gemini tts credential %s: %v", sid, err)
+		}
+	}
 }
 
 func teardownWhisperCredentials() {
