@@ -57,11 +57,12 @@ const targetHoldAfterAnswer = 4 * time.Second
 // bridge so the agent/llm verb completes and fires its actionHook. Publishes
 // the Call via *out for the main goroutine (Call holds a mutex — pointer, no copy).
 func answerAndIdleTarget(t *testing.T, ctx context.Context, targetUAS *UAS, done chan<- struct{}, out **jsip.Call) func() {
-	return answerAndHoldTarget(t, ctx, targetUAS, done, out, targetHoldAfterAnswer)
+	return answerAndHoldTarget(t, ctx, targetUAS, done, out, targetHoldAfterAnswer, nil)
 }
 
-// answerAndHoldTarget is answerAndIdleTarget with the bridge held for hold.
-func answerAndHoldTarget(t *testing.T, ctx context.Context, targetUAS *UAS, done chan<- struct{}, out **jsip.Call, hold time.Duration) func() {
+// answerAndHoldTarget is answerAndIdleTarget with the bridge held for hold;
+// held (optional) is set when the leg stayed up for the whole hold.
+func answerAndHoldTarget(t *testing.T, ctx context.Context, targetUAS *UAS, done chan<- struct{}, out **jsip.Call, hold time.Duration, held *bool) func() {
 	return func() {
 		defer close(done)
 		select {
@@ -90,6 +91,9 @@ func answerAndHoldTarget(t *testing.T, ctx context.Context, targetUAS *UAS, done
 			// the agent/llm verb completes and fires its actionHook.
 			select {
 			case <-time.After(hold):
+				if held != nil {
+					*held = true
+				}
 				t.Logf("[target] hanging up to release bridge")
 				if err := c.Hangup(); err != nil {
 					t.Logf("[target] hangup: %v", err)

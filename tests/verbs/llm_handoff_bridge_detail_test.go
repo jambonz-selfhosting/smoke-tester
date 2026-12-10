@@ -72,8 +72,9 @@ func TestVerb_LLM_Deepgram_Handoff_WarmParked(t *testing.T) {
 
 	targetDone := make(chan struct{})
 	var targetCall *jsip.Call
+	var targetHeld bool
 	targetCtx, targetCancel := context.WithCancel(ctx)
-	go answerAndHoldTarget(t, targetCtx, targetUAS, targetDone, &targetCall, bridgeHold)()
+	go answerAndHoldTarget(t, targetCtx, targetUAS, targetDone, &targetCall, bridgeHold, &targetHeld)()
 	t.Cleanup(func() {
 		targetCancel()
 		<-targetDone
@@ -104,6 +105,9 @@ func TestVerb_LLM_Deepgram_Handoff_WarmParked(t *testing.T) {
 	sent := StatusesOf(targetCall.Sent())
 	if !slices.Contains(sent, 200) {
 		s.Errorf("target sent statuses = %v, want 200", sent)
+	}
+	if !targetHeld {
+		s.Errorf("bridge ended before %s; the keepalive ticks were not covered", bridgeHold)
 	}
 	s.Done()
 
