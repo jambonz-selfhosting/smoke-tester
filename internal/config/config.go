@@ -215,6 +215,13 @@ type Settings struct {
 	KokoroAPIKey string
 	// Kokoro voice; defaults to af_heart (en-US).
 	KokoroVoiceID string
+	// Optional — self-hosted Phonon (ptts-openai-server) base URL.
+	// Unset = the phonon tests pass without exercising it — see HasPhonon.
+	PhononAPIURI string
+	// Optional — only when a proxy in front of the server wants a bearer token.
+	PhononAPIKey string
+	// Phonon voice; defaults to Harper.
+	PhononVoiceID string
 
 	// Optional — Vakyam TTS API key. Unset = the vakyam tests pass without
 	// exercising it — see HasVakyam.
@@ -504,6 +511,9 @@ func (s *Settings) HasPhonic() bool { return s.PhonicAPIKey != "" }
 // server URL: Kokoro is self-hosted and the api key is optional.
 func (s *Settings) HasKokoro() bool { return s.KokoroAPIURI != "" }
 
+// HasPhonon reports whether the phonon TTS tests can run (self-hosted; key optional).
+func (s *Settings) HasPhonon() bool { return s.PhononAPIURI != "" }
+
 // HasVakyam reports whether the vakyam TTS tests can run.
 // Optional: when the key is unset those tests pass without exercising vakyam.
 func (s *Settings) HasVakyam() bool { return s.VakyamAPIKey != "" }
@@ -690,6 +700,9 @@ func parse() (*Settings, error) {
 		KokoroAPIURI:             os.Getenv("KOKORO_API_URI"),
 		KokoroAPIKey:             os.Getenv("KOKORO_API_KEY"),
 		KokoroVoiceID:            firstNonEmpty(os.Getenv("KOKORO_VOICE_ID"), "af_heart"),
+		PhononAPIURI:             os.Getenv("PHONON_API_URI"),
+		PhononAPIKey:             os.Getenv("PHONON_API_KEY"),
+		PhononVoiceID:            firstNonEmpty(os.Getenv("PHONON_VOICE_ID"), "Harper"),
 		VakyamAPIKey:             os.Getenv("VAKYAM_API_KEY"),
 		VakyamVoiceID:            firstNonEmpty(os.Getenv("VAKYAM_VOICE_ID"), "Archana"),
 		GroqAPIKey:               os.Getenv("GROQ_API_KEY"),

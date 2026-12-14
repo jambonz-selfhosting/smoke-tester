@@ -210,6 +210,10 @@ var (
 	kokoroLabel string
 	kokoroSID   string
 
+	// phonon TTS-only speech credential, provisioned only when PHONON_API_URI is set.
+	phononLabel string
+	phononSID   string
+
 	// vakyam TTS-only speech credential, provisioned only when VAKYAM_API_KEY is set.
 	vakyamLabel string
 	vakyamSID   string
@@ -634,6 +638,14 @@ func TestMain(m *testing.M) {
 	} else {
 		log.Printf("tests/verbs: KOKORO_API_URI not set — kokoro tests will pass without exercising kokoro")
 	}
+	if cfg.HasPhonon() {
+		if err := provisionPhononCredential(); err != nil {
+			log.Fatalf("tests/verbs: phonon credential provisioning failed: %v", err)
+		}
+		log.Printf("tests/verbs: phonon credential label=%s sid=%s", phononLabel, phononSID)
+	} else {
+		log.Printf("tests/verbs: PHONON_API_URI not set — phonon tests will pass without exercising phonon")
+	}
 	// vakyam TTS-only speech credential — optional, same pattern as paxa.
 	if cfg.HasVakyam() {
 		if err := provisionVakyamCredential(); err != nil {
@@ -803,6 +815,7 @@ func TestMain(m *testing.M) {
 	teardownSpitchCredential()
 	teardownPhonicCredential()
 	teardownKokoroCredential()
+	teardownPhononCredential()
 	teardownVakyamCredential()
 	teardownGroqCredential()
 	teardownWhisperCredentials()
@@ -1833,6 +1846,37 @@ func teardownKokoroCredential() {
 	defer cancel()
 	if err := client.DeleteAccountSpeechCredential(ctx, suite.AccountSID, kokoroSID); err != nil {
 		log.Printf("tests/verbs: cleanup: delete kokoro credential %s: %v", kokoroSID, err)
+	}
+}
+
+// provisionPhononCredential creates a TTS-only phonon speech credential
+// under the suite account; api_uri is required, api_key only when set.
+func provisionPhononCredential() error {
+	phononLabel = provision.Name("phonon")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sid, err := client.CreateAccountSpeechCredential(ctx, suite.AccountSID, provision.SpeechCredentialCreate{
+		Vendor:    "phonon",
+		Label:     phononLabel,
+		APIURI:    cfg.PhononAPIURI,
+		APIKey:    cfg.PhononAPIKey,
+		UseForTTS: true,
+	})
+	if err != nil {
+		return err
+	}
+	phononSID = sid
+	return nil
+}
+
+func teardownPhononCredential() {
+	if phononSID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := client.DeleteAccountSpeechCredential(ctx, suite.AccountSID, phononSID); err != nil {
+		log.Printf("tests/verbs: cleanup: delete phonon credential %s: %v", phononSID, err)
 	}
 }
 
