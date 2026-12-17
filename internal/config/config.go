@@ -84,6 +84,13 @@ type Settings struct {
 
 	// Optional — KugelAudio TTS API key. Unset = the kugelaudio tests skip.
 	KugelaudioAPIKey string
+	// Optional — set when the media server has an ai-coustics license
+	// (AIC_SDK_LICENSE on mediajam). Unset = aicoustics tests skip.
+	AicousticsEnabled bool
+
+	// Optional — set when the media server has the jambonz noise-isolation
+	// model installed. Unset = jambonz noise tests skip.
+	JambonzNcEnabled bool
 
 	// Optional — AssemblyAI API key for the TTS tests. Unset = they skip.
 	AssemblyaiAPIKey string
@@ -127,6 +134,9 @@ type Settings struct {
 	// provisions a paxa SpeechCredential for both; unset, the paxa tests pass
 	// without exercising it — see HasPaxa.
 	PaxaAPIKey string
+
+	// Optional — Ultravox API key for the ultravox llm verb — see HasUltravox.
+	UltravoxAPIKey string
 
 	// Optional — Sarvam AI API key (TTS and realtime STT). Unset = the sarvam
 	// tests pass without exercising it — see HasSarvam.
@@ -199,6 +209,11 @@ type Settings struct {
 	SpitchAPIKey string
 	// Spitch voice; defaults to lina (English).
 	SpitchVoiceID string
+	// Optional — Phonic TTS API key. Unset = the phonic tests pass without
+	// exercising it — see HasPhonic.
+	PhonicAPIKey string
+	// Phonic voice; defaults to sabrina.
+	PhonicVoiceID string
 
 	// Optional — self-hosted Kokoro-FastAPI base URL (required by the vendor).
 	// Unset = the kokoro tests pass without exercising it — see HasKokoro.
@@ -207,6 +222,13 @@ type Settings struct {
 	KokoroAPIKey string
 	// Kokoro voice; defaults to af_heart (en-US).
 	KokoroVoiceID string
+	// Optional — self-hosted Phonon (ptts-openai-server) base URL.
+	// Unset = the phonon tests pass without exercising it — see HasPhonon.
+	PhononAPIURI string
+	// Optional — only when a proxy in front of the server wants a bearer token.
+	PhononAPIKey string
+	// Phonon voice; defaults to Harper.
+	PhononVoiceID string
 
 	// Optional — Vakyam TTS API key. Unset = the vakyam tests pass without
 	// exercising it — see HasVakyam.
@@ -399,6 +421,12 @@ func (s *Settings) HasElevenlabs() bool { return s.ElevenlabsAPIKey != "" }
 // HasKugelaudio reports whether the KugelAudio TTS tests can run.
 func (s *Settings) HasKugelaudio() bool { return s.KugelaudioAPIKey != "" }
 
+// HasAicoustics reports whether the media server can run ai-coustics noise isolation.
+func (s *Settings) HasAicoustics() bool { return s.AicousticsEnabled }
+
+// HasJambonzNc reports whether the media server has the jambonz noise-isolation model installed.
+func (s *Settings) HasJambonzNc() bool { return s.JambonzNcEnabled }
+
 // HasAssemblyai reports whether the AssemblyAI TTS tests can run.
 func (s *Settings) HasAssemblyai() bool { return s.AssemblyaiAPIKey != "" }
 
@@ -430,6 +458,9 @@ func (s *Settings) HasMistral() bool { return s.MistralAPIKey != "" }
 // HasPaxa reports whether the paxa STT and TTS tests can run.
 // Optional: when the key is unset those tests pass without exercising paxa.
 func (s *Settings) HasPaxa() bool { return s.PaxaAPIKey != "" }
+
+// HasUltravox reports whether the Ultravox S2S tests can run.
+func (s *Settings) HasUltravox() bool { return s.UltravoxAPIKey != "" }
 
 // HasSarvam reports whether the sarvam STT and TTS tests can run.
 // Optional: when the key is unset those tests pass without exercising sarvam.
@@ -485,9 +516,16 @@ func (s *Settings) HasSimplismart() bool { return s.SimplismartAPIKey != "" }
 // Optional: when the key is unset those tests pass without exercising spitch.
 func (s *Settings) HasSpitch() bool { return s.SpitchAPIKey != "" }
 
+// HasPhonic reports whether the phonic TTS tests can run.
+// Optional: when the key is unset those tests pass without exercising phonic.
+func (s *Settings) HasPhonic() bool { return s.PhonicAPIKey != "" }
+
 // HasKokoro reports whether the kokoro TTS tests can run. Gated on the
 // server URL: Kokoro is self-hosted and the api key is optional.
 func (s *Settings) HasKokoro() bool { return s.KokoroAPIURI != "" }
+
+// HasPhonon reports whether the phonon TTS tests can run (self-hosted; key optional).
+func (s *Settings) HasPhonon() bool { return s.PhononAPIURI != "" }
 
 // HasVakyam reports whether the vakyam TTS tests can run.
 // Optional: when the key is unset those tests pass without exercising vakyam.
@@ -646,6 +684,7 @@ func parse() (*Settings, error) {
 		GradiumAPIKey:            os.Getenv("GRADIUM_API_KEY"),
 		MistralAPIKey:            os.Getenv("MISTRAL_API_KEY"),
 		PaxaAPIKey:               os.Getenv("PAXA_API_KEY"),
+		UltravoxAPIKey:           os.Getenv("ULTRAVOX_API_KEY"),
 		SarvamAPIKey:             os.Getenv("SARVAM_API_KEY"),
 		SmallestaiAPIKey:         os.Getenv("SMALLESTAI_API_KEY"),
 		AzureopenaiAPIKey:        os.Getenv("AZUREOPENAI_API_KEY"),
@@ -670,9 +709,14 @@ func parse() (*Settings, error) {
 		SimplismartVoiceID:       firstNonEmpty(os.Getenv("SIMPLISMART_VOICE_ID"), "tara"),
 		SpitchAPIKey:             os.Getenv("SPITCH_API_KEY"),
 		SpitchVoiceID:            firstNonEmpty(os.Getenv("SPITCH_VOICE_ID"), "lina"),
+		PhonicAPIKey:             os.Getenv("PHONIC_API_KEY"),
+		PhonicVoiceID:            firstNonEmpty(os.Getenv("PHONIC_VOICE_ID"), "sabrina"),
 		KokoroAPIURI:             os.Getenv("KOKORO_API_URI"),
 		KokoroAPIKey:             os.Getenv("KOKORO_API_KEY"),
 		KokoroVoiceID:            firstNonEmpty(os.Getenv("KOKORO_VOICE_ID"), "af_heart"),
+		PhononAPIURI:             os.Getenv("PHONON_API_URI"),
+		PhononAPIKey:             os.Getenv("PHONON_API_KEY"),
+		PhononVoiceID:            firstNonEmpty(os.Getenv("PHONON_VOICE_ID"), "Harper"),
 		VakyamAPIKey:             os.Getenv("VAKYAM_API_KEY"),
 		VakyamVoiceID:            firstNonEmpty(os.Getenv("VAKYAM_VOICE_ID"), "Archana"),
 		GroqAPIKey:               os.Getenv("GROQ_API_KEY"),
@@ -689,7 +733,7 @@ func parse() (*Settings, error) {
 		StudioEmail:              os.Getenv("STUDIO_EMAIL"),
 		StudioPassword:           os.Getenv("STUDIO_PASSWORD"),
 		GeminiAPIKey:             os.Getenv("GEMINI_API_KEY"),
-		GptLiveModel:             firstNonEmpty(os.Getenv("GPTLIVE_MODEL"), "gpt-live-1"),
+		GptLiveModel:             firstNonEmpty(os.Getenv("GPTLIVE_MODEL"), "gpt-live-1.1"),
 		GptLiveHost:              os.Getenv("GPTLIVE_HOST"),
 		GptLivePath:              os.Getenv("GPTLIVE_PATH"),
 		GptLiveDelegationModel:   firstNonEmpty(os.Getenv("GPTLIVE_DELEGATION_MODEL"), "gpt-5.5"),
@@ -799,6 +843,22 @@ func parse() (*Settings, error) {
 		ttl = time.Duration(n) * time.Hour
 	}
 	s.OrphanTTL = ttl
+
+	if v := os.Getenv("AICOUSTICS_ENABLED"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("AICOUSTICS_ENABLED must be true/false: %w", err)
+		}
+		s.AicousticsEnabled = b
+	}
+
+	if v := os.Getenv("JAMBONZ_NC_ENABLED"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("JAMBONZ_NC_ENABLED must be true/false: %w", err)
+		}
+		s.JambonzNcEnabled = b
+	}
 
 	if v := os.Getenv("JAMBONZ_ALLOW_SP_POLICY_CHANGES"); v != "" {
 		b, err := strconv.ParseBool(v)

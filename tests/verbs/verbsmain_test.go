@@ -88,6 +88,9 @@ var (
 	elevenlabsSID   string
 	// George, a premade voice; legacy voices such as Rachel reject audio tags on eleven_v3
 	elevenlabsVoice = "JBFqnCBsd6RMkjVDRZzb"
+	// separate STT credential so the TTS one keeps its own stt_model_id
+	elevenlabsSttLabel string
+	elevenlabsSttSID   string
 
 	// KugelAudio TTS credential, provisioned IF KUGELAUDIO_API_KEY is set.
 	kugelaudioLabel string
@@ -199,9 +202,17 @@ var (
 	spitchLabel string
 	spitchSID   string
 
+	// phonic TTS-only speech credential, provisioned only when PHONIC_API_KEY is set.
+	phonicLabel string
+	phonicSID   string
+
 	// kokoro TTS-only speech credential, provisioned only when KOKORO_API_URI is set.
 	kokoroLabel string
 	kokoroSID   string
+
+	// phonon TTS-only speech credential, provisioned only when PHONON_API_URI is set.
+	phononLabel string
+	phononSID   string
 
 	// vakyam TTS-only speech credential, provisioned only when VAKYAM_API_KEY is set.
 	vakyamLabel string
@@ -210,6 +221,11 @@ var (
 	// groq TTS-only speech credential, provisioned only when GROQ_API_KEY is set.
 	groqLabel string
 	groqSID   string
+
+	// openai TTS credentials (default model + an unknown one), only with OPENAI_API_KEY.
+	whisperLabel    string
+	whisperSID      string
+	whisperBadModel string
 
 	// hume TTS-only speech credential, provisioned only when HUME_API_KEY is set.
 	humeLabel string
@@ -239,7 +255,16 @@ var (
 	geminiSID   string
 	// The live transcription model as Vertex AI publishes it; the
 	// recorded-audio sibling is a file API with no place in a call.
-	geminiSttModel = "gemini-3.5-transcribe-live-preview"
+	geminiSttModel = "gemini-3.5-transcribe-live"
+
+	// google credentials for Gemini TTS, provisioned with the gemini STT key:
+	// one on a 3.8 model (Vertex only), one on a model Vertex rejects, one
+	// without a model (standard Cloud TTS voices).
+	geminiTtsLabel      string
+	geminiTtsSID        string
+	geminiTtsBadSID     string
+	geminiTtsPlainLabel string
+	geminiTtsPlainSID   string
 
 	// speechmatics speech credential (STT-only) provisioned at TestMain IF
 	// SPEECHMATICS_API_KEY is set (optional vendor). When unset,
@@ -380,6 +405,10 @@ func TestMain(m *testing.M) {
 			log.Fatalf("tests/verbs: ElevenLabs credential provisioning failed: %v", err)
 		}
 		log.Printf("tests/verbs: ElevenLabs credential label=%s sid=%s", elevenlabsLabel, elevenlabsSID)
+		if err := provisionElevenlabsSttCredential(); err != nil {
+			log.Fatalf("tests/verbs: ElevenLabs STT credential provisioning failed: %v", err)
+		}
+		log.Printf("tests/verbs: ElevenLabs STT credential label=%s sid=%s", elevenlabsSttLabel, elevenlabsSttSID)
 	} else {
 		log.Printf("tests/verbs: ELEVENLABS_API_KEY not set — ElevenLabs tests will skip")
 	}
@@ -600,6 +629,15 @@ func TestMain(m *testing.M) {
 	} else {
 		log.Printf("tests/verbs: SPITCH_API_KEY not set — spitch tests will pass without exercising spitch")
 	}
+	// phonic TTS-only speech credential — optional, same pattern as paxa.
+	if cfg.HasPhonic() {
+		if err := provisionPhonicCredential(); err != nil {
+			log.Fatalf("tests/verbs: phonic credential provisioning failed: %v", err)
+		}
+		log.Printf("tests/verbs: phonic credential label=%s sid=%s", phonicLabel, phonicSID)
+	} else {
+		log.Printf("tests/verbs: PHONIC_API_KEY not set — phonic tests will pass without exercising phonic")
+	}
 	// kokoro TTS-only speech credential — optional, same pattern as paxa.
 	if cfg.HasKokoro() {
 		if err := provisionKokoroCredential(); err != nil {
@@ -608,6 +646,14 @@ func TestMain(m *testing.M) {
 		log.Printf("tests/verbs: kokoro credential label=%s sid=%s", kokoroLabel, kokoroSID)
 	} else {
 		log.Printf("tests/verbs: KOKORO_API_URI not set — kokoro tests will pass without exercising kokoro")
+	}
+	if cfg.HasPhonon() {
+		if err := provisionPhononCredential(); err != nil {
+			log.Fatalf("tests/verbs: phonon credential provisioning failed: %v", err)
+		}
+		log.Printf("tests/verbs: phonon credential label=%s sid=%s", phononLabel, phononSID)
+	} else {
+		log.Printf("tests/verbs: PHONON_API_URI not set — phonon tests will pass without exercising phonon")
 	}
 	// vakyam TTS-only speech credential — optional, same pattern as paxa.
 	if cfg.HasVakyam() {
@@ -708,6 +754,13 @@ func TestMain(m *testing.M) {
 	} else {
 		log.Printf("tests/verbs: OPENAI_API_KEY not set — openai STT tests will pass without exercising openai")
 	}
+	// openai TTS (vendor whisper) credentials: a good one and one with a model OpenAI rejects
+	if cfg.HasOpenAI() {
+		if err := provisionWhisperCredentials(); err != nil {
+			log.Fatalf("tests/verbs: whisper credential provisioning failed: %v", err)
+		}
+		log.Printf("tests/verbs: whisper credential label=%s sid=%s", whisperLabel, whisperSID)
+	}
 
 	// 3f. google/gemini STT speech credential — optional. Only provisioned
 	// when GEMINI_API_KEY (plus a service-account key) is set; otherwise the
@@ -717,6 +770,10 @@ func TestMain(m *testing.M) {
 			log.Fatalf("tests/verbs: gemini credential provisioning failed: %v", err)
 		}
 		log.Printf("tests/verbs: gemini credential label=%s sid=%s", geminiLabel, geminiSID)
+		if err := provisionGeminiTtsCredentials(); err != nil {
+			log.Fatalf("tests/verbs: gemini tts credential provisioning failed: %v", err)
+		}
+		log.Printf("tests/verbs: gemini tts credential label=%s sid=%s", geminiTtsLabel, geminiTtsSID)
 	} else {
 		log.Printf("tests/verbs: GEMINI_KEYFILE not set — gemini STT tests will pass without exercising gemini")
 	}
@@ -745,6 +802,7 @@ func TestMain(m *testing.M) {
 	teardownDeepgramFluxCredential()
 	teardownMurfCredential()
 	teardownElevenlabsCredential()
+	teardownElevenlabsSttCredential()
 	teardownKugelaudioCredential()
 	teardownAssemblyaiCredential()
 	teardownSpeechifyCredential()
@@ -768,9 +826,13 @@ func TestMain(m *testing.M) {
 	teardownBlandCredential()
 	teardownSimplismartCredential()
 	teardownSpitchCredential()
+	teardownPhonicCredential()
 	teardownKokoroCredential()
+	teardownPhononCredential()
 	teardownVakyamCredential()
 	teardownGroqCredential()
+	teardownWhisperCredentials()
+	teardownGeminiTtsCredentials()
 	teardownHumeCredential()
 	teardownInworldCredential()
 	teardownSonioxCredential()
@@ -911,6 +973,36 @@ func provisionElevenlabsCredential() error {
 	return nil
 }
 
+func provisionElevenlabsSttCredential() error {
+	elevenlabsSttLabel = "it-elevenlabs-stt-" + provision.RunID()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sid, err := client.CreateAccountSpeechCredential(ctx, suite.AccountSID, provision.SpeechCredentialCreate{
+		Vendor:     "elevenlabs",
+		Label:      elevenlabsSttLabel,
+		APIKey:     cfg.ElevenlabsAPIKey,
+		ModelID:    "eleven_flash_v2_5",
+		STTModelID: elevenlabsSttModel,
+		UseForSTT:  true,
+	})
+	if err != nil {
+		return err
+	}
+	elevenlabsSttSID = sid
+	return nil
+}
+
+func teardownElevenlabsSttCredential() {
+	if elevenlabsSttSID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := client.DeleteAccountSpeechCredential(ctx, suite.AccountSID, elevenlabsSttSID); err != nil {
+		log.Printf("tests/verbs: cleanup: delete ElevenLabs STT credential %s: %v", elevenlabsSttSID, err)
+	}
+}
+
 func teardownElevenlabsCredential() {
 	if elevenlabsSID == "" {
 		return
@@ -976,29 +1068,30 @@ func teardownKugelaudioCredential() {
 	}
 }
 
-// provisionAssemblyaiCredential creates two TTS-only AssemblyAI credentials on
-// assemblyai-tts-1 with the same key: `it-assemblyai-<runID>` on the default
-// (US) host and `it-assemblyai-eu-<runID>` with the EU api_uri.
+// provisionAssemblyaiCredential creates two TTS-only AssemblyAI credentials
+// with the same key: `it-assemblyai-<runID>` on the default (US) host with no
+// model, so the default model is exercised, and `it-assemblyai-eu-<runID>`
+// with the EU api_uri and an explicit assemblyai-tts-1-1.
 func provisionAssemblyaiCredential() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	create := func(label, apiURI string) (string, error) {
+	create := func(label, apiURI, modelID string) (string, error) {
 		return client.CreateAccountSpeechCredential(ctx, suite.AccountSID, provision.SpeechCredentialCreate{
 			Vendor:    "assemblyai",
 			Label:     label,
 			APIKey:    cfg.AssemblyaiAPIKey,
-			ModelID:   "assemblyai-tts-1",
+			ModelID:   modelID,
 			APIURI:    apiURI,
 			UseForTTS: true,
 		})
 	}
 	var err error
 	assemblyaiLabel = "it-assemblyai-" + provision.RunID()
-	if assemblyaiSID, err = create(assemblyaiLabel, ""); err != nil {
+	if assemblyaiSID, err = create(assemblyaiLabel, "", ""); err != nil {
 		return err
 	}
 	assemblyaiEULabel = "it-assemblyai-eu-" + provision.RunID()
-	if assemblyaiEUSID, err = create(assemblyaiEULabel, "tts.eu.assemblyai.com"); err != nil {
+	if assemblyaiEUSID, err = create(assemblyaiEULabel, "tts.eu.assemblyai.com", "assemblyai-tts-1-1"); err != nil {
 		teardownAssemblyaiCredential()
 		return err
 	}
@@ -1710,6 +1803,36 @@ func teardownSpitchCredential() {
 	}
 }
 
+// provisionPhonicCredential creates a TTS-only phonic speech credential
+// under the suite account (default host: no api_uri).
+func provisionPhonicCredential() error {
+	phonicLabel = provision.Name("phonic")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sid, err := client.CreateAccountSpeechCredential(ctx, suite.AccountSID, provision.SpeechCredentialCreate{
+		Vendor:    "phonic",
+		Label:     phonicLabel,
+		APIKey:    cfg.PhonicAPIKey,
+		UseForTTS: true,
+	})
+	if err != nil {
+		return err
+	}
+	phonicSID = sid
+	return nil
+}
+
+func teardownPhonicCredential() {
+	if phonicSID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := client.DeleteAccountSpeechCredential(ctx, suite.AccountSID, phonicSID); err != nil {
+		log.Printf("tests/verbs: cleanup: delete phonic credential %s: %v", phonicSID, err)
+	}
+}
+
 // provisionKokoroCredential creates a TTS-only kokoro speech credential
 // under the suite account; api_uri is required, api_key only when set.
 func provisionKokoroCredential() error {
@@ -1741,6 +1864,37 @@ func teardownKokoroCredential() {
 	}
 }
 
+// provisionPhononCredential creates a TTS-only phonon speech credential
+// under the suite account; api_uri is required, api_key only when set.
+func provisionPhononCredential() error {
+	phononLabel = provision.Name("phonon")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sid, err := client.CreateAccountSpeechCredential(ctx, suite.AccountSID, provision.SpeechCredentialCreate{
+		Vendor:    "phonon",
+		Label:     phononLabel,
+		APIURI:    cfg.PhononAPIURI,
+		APIKey:    cfg.PhononAPIKey,
+		UseForTTS: true,
+	})
+	if err != nil {
+		return err
+	}
+	phononSID = sid
+	return nil
+}
+
+func teardownPhononCredential() {
+	if phononSID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := client.DeleteAccountSpeechCredential(ctx, suite.AccountSID, phononSID); err != nil {
+		log.Printf("tests/verbs: cleanup: delete phonon credential %s: %v", phononSID, err)
+	}
+}
+
 // provisionVakyamCredential creates a TTS-only vakyam speech credential
 // under the suite account (default host: no api_uri).
 func provisionVakyamCredential() error {
@@ -1768,6 +1922,95 @@ func teardownVakyamCredential() {
 	defer cancel()
 	if err := client.DeleteAccountSpeechCredential(ctx, suite.AccountSID, vakyamSID); err != nil {
 		log.Printf("tests/verbs: cleanup: delete vakyam credential %s: %v", vakyamSID, err)
+	}
+}
+
+// provisionWhisperCredentials creates the openai TTS credential on the
+// default model, and a second one whose model OpenAI does not know.
+func provisionWhisperCredentials() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	create := func(label, model string) (string, error) {
+		return client.CreateAccountSpeechCredential(ctx, suite.AccountSID, provision.SpeechCredentialCreate{
+			Vendor:    "whisper",
+			Label:     label,
+			APIKey:    cfg.OpenAIAPIKey,
+			ModelID:   model,
+			UseForTTS: true,
+		})
+	}
+	whisperLabel = provision.Name("whisper")
+	sid, err := create(whisperLabel, "gpt-realtime-2.1-mini")
+	if err != nil {
+		return err
+	}
+	whisperSID = sid
+	if whisperBadModel, err = create(provision.Name("whisper-bad"), "gpt-realtime-nope"); err != nil {
+		teardownWhisperCredentials() // log.Fatalf skips the suite teardown
+		return err
+	}
+	return nil
+}
+
+func provisionGeminiTtsCredentials() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	create := func(label, model string) (string, error) {
+		return client.CreateAccountSpeechCredential(ctx, suite.AccountSID, provision.SpeechCredentialCreate{
+			Vendor:     "google",
+			Label:      label,
+			ServiceKey: cfg.GeminiServiceKey,
+			ModelID:    model,
+			UseForTTS:  true,
+		})
+	}
+	var err error
+	geminiTtsLabel = provision.Name("gemini-tts")
+	if geminiTtsSID, err = create(geminiTtsLabel, geminiTtsModel); err != nil {
+		return err
+	}
+	if geminiTtsBadSID, err = create(provision.Name("gemini-tts-bad"), "gemini-3.8-no-such-tts"); err != nil {
+		teardownGeminiTtsCredentials()
+		return err
+	}
+	geminiTtsPlainLabel = provision.Name("google-tts")
+	if geminiTtsPlainSID, err = create(geminiTtsPlainLabel, ""); err != nil {
+		teardownGeminiTtsCredentials()
+		return err
+	}
+	// The feature server skips a google credential that has not passed its test.
+	for _, sid := range []string{geminiTtsSID, geminiTtsPlainSID} {
+		if _, err := client.TestAccountSpeechCredentialTTS(ctx, suite.AccountSID, sid); err != nil {
+			teardownGeminiTtsCredentials()
+			return err
+		}
+	}
+	return nil
+}
+
+func teardownGeminiTtsCredentials() {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	for _, sid := range []string{geminiTtsSID, geminiTtsBadSID, geminiTtsPlainSID} {
+		if sid == "" {
+			continue
+		}
+		if err := client.DeleteAccountSpeechCredential(ctx, suite.AccountSID, sid); err != nil {
+			log.Printf("tests/verbs: cleanup: delete gemini tts credential %s: %v", sid, err)
+		}
+	}
+}
+
+func teardownWhisperCredentials() {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	for _, sid := range []string{whisperSID, whisperBadModel} {
+		if sid == "" {
+			continue
+		}
+		if err := client.DeleteAccountSpeechCredential(ctx, suite.AccountSID, sid); err != nil {
+			log.Printf("tests/verbs: cleanup: delete whisper credential %s: %v", sid, err)
+		}
 	}
 }
 

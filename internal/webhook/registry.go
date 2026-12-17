@@ -106,6 +106,7 @@ type Session struct {
 	pending     chan Callback          // incoming callbacks queued for WaitCallback
 	errs        []error
 	ws          *wsSession // populated when jambonz opens a WS to /ws/<id>
+	llm         fakeLLM    // scripted replies of the fake LLM at /llm/<id>/v1
 
 	// appConn is the jambonz application WebSocket (the wss:// call_hook of a
 	// WS-transport app), captured so a test can send COMMANDS back — the thing
@@ -184,6 +185,15 @@ func (s *Session) ScriptActionHookBody(verbName string, body []byte) *Session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.actionHooks[verbName] = HookOutcome{Status: 200, Body: body}
+	return s
+}
+
+// ScriptActionHookStatus makes the named action hook answer with a bare
+// HTTP status (e.g. 404), for tests of how jambonz handles a failed hook.
+func (s *Session) ScriptActionHookStatus(verbName string, status int) *Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.actionHooks[verbName] = HookOutcome{Status: status}
 	return s
 }
 
