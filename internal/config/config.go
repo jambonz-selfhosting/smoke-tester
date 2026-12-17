@@ -88,6 +88,10 @@ type Settings struct {
 	// (AIC_SDK_LICENSE on mediajam). Unset = aicoustics tests skip.
 	AicousticsEnabled bool
 
+	// Optional — set when the media server has the jambonz noise-isolation
+	// model installed. Unset = jambonz noise tests skip.
+	JambonzNcEnabled bool
+
 	// Optional — AssemblyAI API key for the TTS tests. Unset = they skip.
 	AssemblyaiAPIKey string
 
@@ -130,6 +134,9 @@ type Settings struct {
 	// provisions a paxa SpeechCredential for both; unset, the paxa tests pass
 	// without exercising it — see HasPaxa.
 	PaxaAPIKey string
+
+	// Optional — Ultravox API key for the ultravox llm verb — see HasUltravox.
+	UltravoxAPIKey string
 
 	// Optional — Sarvam AI API key (TTS and realtime STT). Unset = the sarvam
 	// tests pass without exercising it — see HasSarvam.
@@ -417,6 +424,9 @@ func (s *Settings) HasKugelaudio() bool { return s.KugelaudioAPIKey != "" }
 // HasAicoustics reports whether the media server can run ai-coustics noise isolation.
 func (s *Settings) HasAicoustics() bool { return s.AicousticsEnabled }
 
+// HasJambonzNc reports whether the media server has the jambonz noise-isolation model installed.
+func (s *Settings) HasJambonzNc() bool { return s.JambonzNcEnabled }
+
 // HasAssemblyai reports whether the AssemblyAI TTS tests can run.
 func (s *Settings) HasAssemblyai() bool { return s.AssemblyaiAPIKey != "" }
 
@@ -448,6 +458,9 @@ func (s *Settings) HasMistral() bool { return s.MistralAPIKey != "" }
 // HasPaxa reports whether the paxa STT and TTS tests can run.
 // Optional: when the key is unset those tests pass without exercising paxa.
 func (s *Settings) HasPaxa() bool { return s.PaxaAPIKey != "" }
+
+// HasUltravox reports whether the Ultravox S2S tests can run.
+func (s *Settings) HasUltravox() bool { return s.UltravoxAPIKey != "" }
 
 // HasSarvam reports whether the sarvam STT and TTS tests can run.
 // Optional: when the key is unset those tests pass without exercising sarvam.
@@ -671,6 +684,7 @@ func parse() (*Settings, error) {
 		GradiumAPIKey:            os.Getenv("GRADIUM_API_KEY"),
 		MistralAPIKey:            os.Getenv("MISTRAL_API_KEY"),
 		PaxaAPIKey:               os.Getenv("PAXA_API_KEY"),
+		UltravoxAPIKey:           os.Getenv("ULTRAVOX_API_KEY"),
 		SarvamAPIKey:             os.Getenv("SARVAM_API_KEY"),
 		SmallestaiAPIKey:         os.Getenv("SMALLESTAI_API_KEY"),
 		AzureopenaiAPIKey:        os.Getenv("AZUREOPENAI_API_KEY"),
@@ -836,6 +850,14 @@ func parse() (*Settings, error) {
 			return nil, fmt.Errorf("AICOUSTICS_ENABLED must be true/false: %w", err)
 		}
 		s.AicousticsEnabled = b
+	}
+
+	if v := os.Getenv("JAMBONZ_NC_ENABLED"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("JAMBONZ_NC_ENABLED must be true/false: %w", err)
+		}
+		s.JambonzNcEnabled = b
 	}
 
 	if v := os.Getenv("JAMBONZ_ALLOW_SP_POLICY_CHANGES"); v != "" {

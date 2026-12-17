@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jambonz-selfhosting/smoke-tester/internal/tts"
+	"github.com/jambonz-selfhosting/smoke-tester/internal/webhook"
 )
 
 // TestVerb_SpeechCredential_Assemblyai — the api-server's credential test
@@ -236,4 +237,89 @@ func TestVerb_Agent_Assemblyai_HistoryTrimmedToSpoken(t *testing.T) {
 	requireAssemblyai(t)
 	t.Parallel()
 	runHistoryTrimAfterBargeIn(t, assemblyaiSynth(assemblyaiVoice, "english"))
+}
+
+// AssemblyAI-TTS-1.1 (Dec 2026) adds 19 languages; with no model set jambonz
+// must send assemblyai-tts-1-1, since assemblyai-tts-1 refuses them (422).
+const (
+	assemblyaiJapaneseVoice = "aai-kanon"
+	assemblyaiJapaneseText  = "こんにちは。お電話ありがとうございます。本日はどのようなご用件でしょうか。"
+)
+
+// TestVerb_Say_Assemblyai_Japanese — one-shot say in a TTS-1.1-only language
+// with no model on the credential. Audio duration is the check: the
+// transcript STT is English-only.
+//
+// Steps:
+//  1. place-call
+//  2. answer-record-and-wait-end
+//  3. assert-audio-duration
+func TestVerb_Say_Assemblyai_Japanese(t *testing.T) {
+	requireAssemblyai(t)
+	t.Parallel()
+	runSay(t, sayOpts{
+		ctxTimeout: 30 * time.Second,
+		tag:        "say-assemblyai-ja",
+		minDur:     1500 * time.Millisecond,
+		maxDur:     12 * time.Second,
+		verb: V("say", "text", assemblyaiJapaneseText,
+			"synthesizer", assemblyaiSynth(assemblyaiJapaneseVoice, "japanese")),
+	})
+}
+
+// TestVerb_Say_Stream_Assemblyai_Japanese — the same over the /v1/ws socket.
+//
+// Steps:
+//  1. script-say
+//  2. place-ws-call
+//  3. answer-record-and-wait-end
+//  4. assert-audio-duration
+func TestVerb_Say_Stream_Assemblyai_Japanese(t *testing.T) {
+	requireAssemblyai(t)
+	t.Parallel()
+	runAssemblyaiScript(t, "say-stream-assemblyai-ja", 1500*time.Millisecond, 12*time.Second, nil,
+		V("say", "text", assemblyaiJapaneseText, "stream", true,
+			"synthesizer", assemblyaiSynth(assemblyaiJapaneseVoice, "japanese")))
+}
+
+// TestVerb_Say_Stream_Assemblyai_Tts1_Japanese — an explicit model_id
+// reaches the vendor: assemblyai-tts-1 does not serve Japanese, so the call
+// hears only silence.
+//
+// Steps:
+//  1. script-say
+//  2. place-ws-call
+//  3. answer-record-and-wait-end
+//  4. assert-silence
+func TestVerb_Say_Stream_Assemblyai_Tts1_Japanese(t *testing.T) {
+	requireAssemblyai(t)
+	t.Parallel()
+	ctx := WithTimeout(t, 40*time.Second)
+	uas := claimUAS(t, ctx)
+	_, sess := claimSession(t)
+
+	s := Step(t, "script-say")
+	synth := assemblyaiSynth(assemblyaiJapaneseVoice, "japanese")
+	synth["options"] = map[string]any{"model_id": "assemblyai-tts-1"}
+	sess.ScriptCallHook(WithWarmupScript(webhook.Script{
+		V("say", "text", assemblyaiJapaneseText, "stream", true, "synthesizer", synth),
+		V("hangup"),
+	}))
+	s.Done()
+
+	s = Step(t, "place-ws-call")
+	call := placeWSCallTo(ctx, t, uas, sess, withTimeLimit(40))
+	s.Done()
+
+	s = Step(t, "answer-record-and-wait-end")
+	AnswerRecordAndWaitEnded(s, ctx, call, WithRecord("say-stream-assemblyai-tts1-ja"), WithSilence())
+	s.Done()
+
+	// the call still records the say's window, so only the level tells no speech
+	s = Step(t, "assert-silence")
+	if rms := call.RMS(); rms >= 50 {
+		s.Errorf("expected silence from assemblyai-tts-1 on japanese, got rms=%.1f over %s", rms, call.AudioDuration())
+	}
+	s.Logf("duration=%s rms=%.1f", call.AudioDuration(), call.RMS())
+	s.Done()
 }
