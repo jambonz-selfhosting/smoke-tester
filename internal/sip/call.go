@@ -56,6 +56,7 @@ type Call struct {
 	mediaMu       sync.Mutex
 	recording     *recordingSession
 	silenceCancel context.CancelFunc
+	silenceDone   chan struct{} // closed when the silence goroutine exits
 	codec         string
 	pcmBytesIn    int64
 	samplesIn     int64
@@ -65,6 +66,7 @@ type Call struct {
 	dtmf          []DTMFEvent
 	toneFrames    [][]byte       // queued into the silence stream by QueueTone
 	toneSent      chan time.Time // gets the wall time of the first tone frame
+	toneID        uint64         // owner of toneFrames, so a stale QueueTone never clears a newer tone
 	loudAt        []time.Time    // arrival times of received frames above loudRMS
 
 	// owner is the name of the test that owns this call (ADR-0016).
@@ -1280,7 +1282,14 @@ func (c *Call) SendSilence() error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c.silenceCancel = cancel
+	done, prev := make(chan struct{}), c.silenceDone
+	c.silenceDone = done
 	go func() {
+		defer close(done)
+		// a restart right after StopSilence must not share the writer with the old loop
+		if prev != nil {
+			<-prev
+		}
 		frame := make([]byte, 160)
 		for i := range frame {
 			frame[i] = 0xFF
@@ -1318,11 +1327,18 @@ func (c *Call) SendSilence() error {
 // SendSilence is called again.
 func (c *Call) StopSilence() {
 	c.mediaMu.Lock()
-	defer c.mediaMu.Unlock()
+	done := c.silenceDone
 	if c.silenceCancel != nil {
 		c.silenceCancel()
 		c.silenceCancel = nil
 		c.toneFrames, c.toneSent = nil, nil
+	}
+	c.mediaMu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+		}
 	}
 }
 
@@ -1366,6 +1382,8 @@ func (c *Call) QueueTone(ctx context.Context, freqHz float64, dur time.Duration)
 		c.mediaMu.Unlock()
 		return time.Time{}, errors.New("QueueTone: a tone is still queued")
 	}
+	c.toneID++
+	id := c.toneID
 	c.toneFrames, c.toneSent = q, sent
 	c.mediaMu.Unlock()
 	var err error
@@ -1379,7 +1397,7 @@ func (c *Call) QueueTone(ctx context.Context, freqHz float64, dur time.Duration)
 	}
 	// a stale tone would block the next QueueTone or play as a later burst
 	c.mediaMu.Lock()
-	if c.toneSent == sent {
+	if c.toneID == id {
 		c.toneFrames, c.toneSent = nil, nil
 	}
 	c.mediaMu.Unlock()
