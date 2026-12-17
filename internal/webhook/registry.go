@@ -188,6 +188,15 @@ func (s *Session) ScriptActionHookBody(verbName string, body []byte) *Session {
 	return s
 }
 
+// ScriptActionHookStatus makes the named action hook answer with a bare
+// HTTP status (e.g. 404), for tests of how jambonz handles a failed hook.
+func (s *Session) ScriptActionHookStatus(verbName string, status int) *Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.actionHooks[verbName] = HookOutcome{Status: status}
+	return s
+}
+
 // ScriptActionHookBodyFunc sets a response-body computer for the named
 // action hook: fn is evaluated per-request against the just-parsed Callback
 // on the webhook server goroutine, and its return value overrides a static
