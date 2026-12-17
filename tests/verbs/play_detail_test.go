@@ -44,6 +44,37 @@ func TestVerb_Play_Loop2(t *testing.T) {
 	s.Done()
 }
 
+// TestVerb_Play_MalformedWavKeepsServerUp — a WAV whose fmt chunk is shorter
+// than 16 bytes must fail as unreadable audio, not crash the media server.
+//
+// Steps:
+//  1. place-call — play bad_fmt.wav, then the good fixture, then hangup
+//  2. answer-record-and-wait-end
+//  3. assert-audio-content — the fixture after the bad file was heard
+func TestVerb_Play_MalformedWavKeepsServerUp(t *testing.T) {
+	t.Parallel()
+	requireWebhook(t)
+	ctx := WithTimeout(t, 40*time.Second)
+	uas := claimUAS(t, ctx)
+
+	s := Step(t, "place-call")
+	verbs := []map[string]any{
+		V("play", "url", webhookSrv.PublicURL()+"/static/bad_fmt.wav"),
+		V("play", "url", playFixtureURL()),
+		V("hangup"),
+	}
+	call := placeCallTo(ctx, t, uas, WithWarmup(verbs), withTimeLimit(25))
+	s.Done()
+
+	s = Step(t, "answer-record-and-wait-end")
+	wav := AnswerRecordAndWaitEnded(s, ctx, call, WithRecord("play-bad-wav"), WithSilence())
+	s.Done()
+
+	s = Step(t, "assert-audio-content")
+	AssertTranscriptContains(s, ctx, wav, "sun")
+	s.Done()
+}
+
 // TestVerb_Play_HangupReleasesHTTPStream — the caller hangs up while an http
 // play is still streaming; the media server must close that download. A
 // leaked one stays open forever (socket + cache temp file per call).
