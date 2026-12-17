@@ -287,3 +287,12 @@ func (c *Client) PushActions(ctx context.Context, apiKey, callSID string, action
 	_, _ = io.Copy(io.Discard, res.Body)
 	return res.StatusCode, nil
 }
+
+// Publish makes the agent's current draft its live version.
+func (c *Client) Publish(ctx context.Context, id string) error {
+	a, err := c.agent(ctx, id)
+	if err != nil {
+		return err
+	}
+	return c.Do(ctx, http.MethodPost, "/agents/"+id+"/publish", map[string]any{"revision": a.Draft.Revision}, nil)
+}
