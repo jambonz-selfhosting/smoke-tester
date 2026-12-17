@@ -1,4 +1,4 @@
-// AssemblyAI TTS (assemblyai-tts-1). Streaming goes over mediajam's /v1/ws
+// AssemblyAI TTS (assemblyai-tts-1-1 by default). Streaming goes over mediajam's /v1/ws
 // dialect, one socket per call; a one-shot say goes over POST /v1/speech. All
 // tests skip without ASSEMBLYAI_API_KEY.
 package verbs

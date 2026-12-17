@@ -56,6 +56,7 @@ type assemblyaiResult struct {
 	Details    string
 	Transcript string
 	Languages  []string
+	Body       string
 }
 
 // assemblyaiGather runs one gather with recognizer, plays wavPath, and returns
@@ -142,6 +143,7 @@ func assemblyaiGatherOnce(t *testing.T, ctx context.Context, recognizer map[stri
 	return assemblyaiResult{
 		Reason: body.Reason, Details: body.Details,
 		Transcript: extractTranscript(cb), Languages: body.Speech.Languages,
+		Body: string(cb.Body),
 	}
 }
 
