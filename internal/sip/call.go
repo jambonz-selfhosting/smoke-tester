@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,6 +63,9 @@ type Call struct {
 	rmsIn         float64
 	rawPCMPath    string
 	dtmf          []DTMFEvent
+	toneFrames    [][]byte       // queued into the silence stream by QueueTone
+	toneSent      chan time.Time // gets the wall time of the first tone frame
+	loudAt        []time.Time    // arrival times of received frames above loudRMS
 
 	// owner is the name of the test that owns this call (ADR-0016).
 	// Inherited from Stack.Config.Owner at construction — immutable, so
@@ -1006,12 +1010,18 @@ func (c *Call) pumpAudio(ctx context.Context, r io.Reader, w io.Writer, done cha
 		n, rerr := r.Read(buf)
 		if n > 0 {
 			_, _ = w.Write(buf[:n])
+			now := time.Now()
 			c.mediaMu.Lock()
 			c.pcmBytesIn += int64(n)
+			var chunkSq float64
 			for i := 0; i+1 < n; i += 2 {
 				s := int16(binary.LittleEndian.Uint16(buf[i : i+2]))
 				c.sumSqIn += float64(s) * float64(s)
+				chunkSq += float64(s) * float64(s)
 				c.samplesIn++
+			}
+			if n >= 2 && sqrt(chunkSq/float64(n/2)) >= loudRMS && len(c.loudAt) < maxLoudFrames {
+				c.loudAt = append(c.loudAt, now)
 			}
 			if c.samplesIn > 0 {
 				c.rmsIn = sqrt(c.sumSqIn / float64(c.samplesIn))
@@ -1088,6 +1098,7 @@ func (c *Call) SendDTMFWithDuration(digits string, perTone time.Duration) error 
 	if c.silenceCancel != nil {
 		c.silenceCancel()
 		c.silenceCancel = nil
+		c.toneFrames, c.toneSent = nil, nil
 	}
 	c.mediaMu.Unlock()
 
@@ -1194,6 +1205,7 @@ func (c *Call) SendWAV(path string) error {
 	if c.silenceCancel != nil {
 		c.silenceCancel()
 		c.silenceCancel = nil
+		c.toneFrames, c.toneSent = nil, nil
 	}
 	var dm *diago.DialogMedia
 	if c.direction == Inbound {
@@ -1280,13 +1292,122 @@ func (c *Call) SendSilence() error {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if _, err := w.Write(frame); err != nil {
+				out := frame
+				var sent chan time.Time
+				c.mediaMu.Lock()
+				if len(c.toneFrames) > 0 {
+					out = c.toneFrames[0]
+					c.toneFrames = c.toneFrames[1:]
+					sent, c.toneSent = c.toneSent, nil
+				}
+				c.mediaMu.Unlock()
+				at := time.Now()
+				if _, err := w.Write(out); err != nil {
 					return
+				}
+				if sent != nil {
+					sent <- at
 				}
 			}
 		}
 	}()
 	return nil
+}
+
+// StopSilence stops the SendSilence stream; the leg sends no RTP until
+// SendSilence is called again.
+func (c *Call) StopSilence() {
+	c.mediaMu.Lock()
+	defer c.mediaMu.Unlock()
+	if c.silenceCancel != nil {
+		c.silenceCancel()
+		c.silenceCancel = nil
+		c.toneFrames, c.toneSent = nil, nil
+	}
+}
+
+// loudRMS is the per-frame level ToneOnsetAfter counts as tone; silence
+// decodes to 0 and QueueTone frames sit near 5600.
+const loudRMS = 2000
+
+// maxLoudFrames bounds loudAt on a long call with real audio.
+const maxLoudFrames = 20000
+
+// QueueTone sends a sine tone in place of the next frames of the running
+// SendSilence stream, so RTP keeps its 20 ms pace with no gap, and returns
+// the wall time its first frame was written.
+func (c *Call) QueueTone(ctx context.Context, freqHz float64, dur time.Duration) (time.Time, error) {
+	const rate = 8000
+	frames := int(dur / (20 * time.Millisecond))
+	if frames < 1 {
+		return time.Time{}, errors.New("QueueTone: duration under one frame")
+	}
+	pcm := make([]byte, 320)
+	var q [][]byte
+	for f := 0; f < frames; f++ {
+		for i := 0; i < 160; i++ {
+			n := f*160 + i
+			v := int16(8000 * math.Sin(2*math.Pi*freqHz*float64(n)/rate))
+			binary.LittleEndian.PutUint16(pcm[2*i:], uint16(v))
+		}
+		ulaw := make([]byte, 160)
+		if _, err := audio.EncodeUlawTo(ulaw, pcm); err != nil {
+			return time.Time{}, fmt.Errorf("QueueTone encode: %w", err)
+		}
+		q = append(q, ulaw)
+	}
+	sent := make(chan time.Time, 1)
+	c.mediaMu.Lock()
+	if c.silenceCancel == nil {
+		c.mediaMu.Unlock()
+		return time.Time{}, errors.New("QueueTone: SendSilence is not running")
+	}
+	if len(c.toneFrames) > 0 {
+		c.mediaMu.Unlock()
+		return time.Time{}, errors.New("QueueTone: a tone is still queued")
+	}
+	c.toneFrames, c.toneSent = q, sent
+	c.mediaMu.Unlock()
+	var err error
+	select {
+	case at := <-sent:
+		return at, nil
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-time.After(2 * time.Second):
+		err = errors.New("QueueTone: first frame never went out")
+	}
+	// a stale tone would block the next QueueTone or play as a later burst
+	c.mediaMu.Lock()
+	if c.toneSent == sent {
+		c.toneFrames, c.toneSent = nil, nil
+	}
+	c.mediaMu.Unlock()
+	return time.Time{}, err
+}
+
+// ToneOnsetAfter returns the arrival time of the first received frame at or
+// after `after` whose level is at least loudRMS. Needs StartRecording.
+func (c *Call) ToneOnsetAfter(ctx context.Context, after time.Time, wait time.Duration) (time.Time, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		c.mediaMu.Lock()
+		for _, at := range c.loudAt {
+			if !at.Before(after) {
+				c.mediaMu.Unlock()
+				return at, nil
+			}
+		}
+		c.mediaMu.Unlock()
+		if time.Now().After(deadline) {
+			return time.Time{}, fmt.Errorf("no tone received within %s", wait)
+		}
+		select {
+		case <-ctx.Done():
+			return time.Time{}, ctx.Err()
+		case <-time.After(2 * time.Millisecond):
+		}
+	}
 }
 
 // recordingStopGrace bounds how long stopMedia waits for the audio pump to
@@ -1298,6 +1419,7 @@ func (c *Call) stopMedia() {
 	if c.silenceCancel != nil {
 		c.silenceCancel()
 		c.silenceCancel = nil
+		c.toneFrames, c.toneSent = nil, nil
 	}
 	rec := c.recording
 	c.recording = nil
