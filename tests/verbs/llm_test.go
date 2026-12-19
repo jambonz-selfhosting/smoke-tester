@@ -173,7 +173,7 @@ func TestVerb_LLM_Deepgram(t *testing.T) {
 					"think": map[string]any{
 						"provider": map[string]any{
 							"type":  "open_ai",
-							"model": "gpt-4o-mini",
+							"model": "gpt-5.4-mini",
 						},
 						"prompt": llmEchoSystemPrompt,
 					},
@@ -451,7 +451,7 @@ func TestVerb_LLM_Deepgram_ToolHook(t *testing.T) {
 					"think": map[string]any{
 						"provider": map[string]any{
 							"type":  "open_ai",
-							"model": "gpt-4o-mini",
+							"model": "gpt-5.4-mini",
 						},
 						"prompt": llmWeatherSystemPrompt,
 						// Function declared under Settings.agent.think.functions

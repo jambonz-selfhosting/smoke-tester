@@ -336,13 +336,14 @@ func TestVerb_Agent_Defect2_FalseInterruptionDoesNotDropTokens(t *testing.T) {
 	// openai, not the file's default deepseek: deepseek delivered all thirty
 	// numbers 250ms after its first token (measured on the feature-server
 	// probe), which makes the discard window unhittable from outside. A
-	// hundred numbers from gpt-4o-mini stream over seconds.
+	// hundred numbers from gpt-4o-mini streamed over seconds; gpt-6-luna replaces
+	// it (gpt-4o-mini retires 2027-01-14).
 	scriptAgentTweaked(sess, agentVerbOpts{
 		SystemPrompt: longCountSystemPrompt,
 		Greeting:     false,
 		BargeIn:      true,
 		LLMVendor:    "openai",
-		LLMModel:     "gpt-4o-mini",
+		LLMModel:     "gpt-6-luna",
 		LLMApiKey:    cfg.OpenAIAPIKey,
 	}, func(verb map[string]any) {
 		verb["bargeIn"] = map[string]any{

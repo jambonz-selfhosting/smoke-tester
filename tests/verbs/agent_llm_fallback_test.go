@@ -46,7 +46,7 @@ func TestVerb_Agent_LLMFallback_BadKey(t *testing.T) {
 			return agentVerbOpts{
 				SystemPrompt: agentEchoSystemPrompt,
 				LLMVendor:    "openai",
-				LLMModel:     "gpt-4o-mini",
+				LLMModel:     "gpt-6-luna",
 				LLMApiKey:    "sk-it-invalid-smoke-key",
 				LLMFallback:  deepseekFallback(),
 			}
@@ -75,7 +75,7 @@ func TestVerb_Agent_LLMFallback_Timeout(t *testing.T) {
 				SystemPrompt:      agentEchoSystemPrompt,
 				FallbackTimeoutMs: &timeout,
 				LLMFallback: []map[string]any{
-					{"vendor": "openai", "model": "gpt-4o-mini", "auth": map[string]any{"apiKey": cfg.OpenAIAPIKey}},
+					{"vendor": "openai", "model": "gpt-6-luna", "auth": map[string]any{"apiKey": cfg.OpenAIAPIKey}},
 				},
 			}
 		},
@@ -365,7 +365,7 @@ func TestVerb_Agent_LLMFallback_VerbThenApp(t *testing.T) {
 		build: func(s *webhook.Session) agentVerbOpts {
 			s.ScriptLLM(webhook.LLMReply{Status: 402, ErrorCode: "insufficient_quota"})
 			return fakePrimaryOnly(s, []map[string]any{
-				{"vendor": "openai", "model": "gpt-4o-mini", "auth": map[string]any{"apiKey": "sk-it-invalid-smoke-key"}},
+				{"vendor": "openai", "model": "gpt-6-luna", "auth": map[string]any{"apiKey": "sk-it-invalid-smoke-key"}},
 			})
 		},
 		app:    &appFallback{enabled: true},

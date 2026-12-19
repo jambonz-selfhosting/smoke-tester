@@ -55,7 +55,7 @@ func TestVerb_LLM_Deepgram_Handoff_WarmParked(t *testing.T) {
 					"greeting": "Hi, how can I help?",
 					"listen":   map[string]any{"provider": map[string]any{"type": "deepgram", "model": "nova-3"}},
 					"think": map[string]any{
-						"provider": map[string]any{"type": "open_ai", "model": "gpt-4o-mini"},
+						"provider": map[string]any{"type": "open_ai", "model": "gpt-5.4-mini"},
 						"prompt":   handoffRealtimePrompt,
 					},
 					"speak": map[string]any{"provider": map[string]any{"type": "deepgram", "model": "aura-2-thalia-en"}},
