@@ -254,11 +254,14 @@ func TestVerb_Agent_Echo_OpenAI_GPT6(t *testing.T) {
 	_, sess := claimSession(t)
 
 	s = Step(t, "script-agent-verb-openai-gpt6")
+	// turn 2 lands ~12s after turn 1 ends; keep the default no-response nudge out of the way
+	noResp := 30
 	ScriptAgent(sess, agentVerbOpts{
-		SystemPrompt: agentEchoSystemPrompt,
-		LLMVendor:    "openai",
-		LLMModel:     "gpt-6.1-terra",
-		LLMApiKey:    cfg.OpenAIAPIKey,
+		SystemPrompt:      agentEchoSystemPrompt,
+		LLMVendor:         "openai",
+		LLMModel:          "gpt-6.1-terra",
+		LLMApiKey:         cfg.OpenAIAPIKey,
+		NoResponseTimeout: &noResp,
 	})
 	s.Done()
 
