@@ -85,7 +85,7 @@ func buildHangupAgentVerb(actionURL, eventURL string) map[string]any {
 		"tts", map[string]any{"vendor": "deepgram", "label": deepgramLabel, "voice": deepgramVoice},
 		"llm", map[string]any{
 			"vendor": "openai",
-			"model":  "gpt-4o",
+			"model":  "gpt-6-luna",
 			"auth":   map[string]any{"apiKey": cfg.OpenAIAPIKey},
 			"llmOptions": map[string]any{
 				"systemPrompt": hangupForcePrompt,
