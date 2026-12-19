@@ -11,8 +11,8 @@ import (
 )
 
 // TestVerb_Agent_TurnGate_OpenAI_GPT6 — the agent echoes each turn with turnGate on and
-// the gate on gpt-6-luna. The gate fails open, so a reply alone does not prove it worked:
-// grep the feature-server log for "[AGENT] gateDecision" — it must carry RESPOND, not "".
+// the gate on gpt-6-luna. The gate fails open, so a pass proves the call path only; check
+// the gate itself in the feature-server log: "[AGENT] gateDecision" must be RESPOND, not "".
 func TestVerb_Agent_TurnGate_OpenAI_GPT6(t *testing.T) {
 	t.Parallel()
 	requireWebhook(t)
