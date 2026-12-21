@@ -4,12 +4,8 @@
 // Required: `dtmf` (string of digits). Optional `duration` (ms per tone,
 // default 500).
 //
-// Digit set: 0-9, *, #, A-D. NOTE: the canonical schema documents 'w' as a
-// 500ms inter-digit pause, but the running platform rejects it —
-// @jambonz/mrf's inband frame validator throws `invalid dtmf digit 'w'`
-// before the string reaches FreeSWITCH's send_dtmf (which does understand
-// w/W). So we send bare digit strings here; per-tone `duration` already
-// separates them. If 'w' support lands in mrf, add a dedicated pause test.
+// Digit set: 0-9, *, #, A-D. 'w'/'W' pause 500ms/1s and other characters
+// are skipped (dtmf_detail_test.go covers both).
 //
 // Digits captured on our side via RFC 2833 decode in the audio pipeline
 // (Call.StartRecording wires the diago DTMFReader).
@@ -21,6 +17,8 @@ package verbs
 import (
 	"testing"
 	"time"
+
+	jsip "github.com/jambonz-selfhosting/smoke-tester/internal/sip"
 )
 
 // TestVerb_Dtmf_SingleDigit — verb sends "5".
@@ -42,7 +40,7 @@ func TestVerb_Dtmf_MultiDigit(t *testing.T) { expectDTMF(t, "1234", "1234", "dtm
 //  1. place-call — POST /Calls with [answer, pause, dtmf <sent>, pause <tailSecs>]
 //  2. answer-record-and-wait-end — record PCMU (DTMF arrives as RFC 2833 events)
 //  3. assert-dtmf-received — events captured, received string contains wantSeq
-func expectDTMF(t *testing.T, sent, wantSeq, tag string, tailSecs int) {
+func expectDTMF(t *testing.T, sent, wantSeq, tag string, tailSecs int) []jsip.DTMFEvent {
 	t.Helper()
 	ctx := WithTimeout(t, 30*time.Second)
 	uas := claimUAS(t, ctx)
@@ -88,4 +86,5 @@ func expectDTMF(t *testing.T, sent, wantSeq, tag string, tailSecs int) {
 			tag, len(events), len(wantSeq), wantSeq)
 	}
 	s.Done()
+	return events
 }
