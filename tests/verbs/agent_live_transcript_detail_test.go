@@ -122,7 +122,8 @@ func runAgentLiveTranscript(t *testing.T, opts agentVerbOpts, wantEstimated bool
 		s.Fatalf("SendSilence: %v", err)
 	}
 	s.Done()
-	WaitFor(t, "wait-for-stt", RecognizerArmDelay)
+	// the agent starts its recognizer about a second after the answer
+	WaitFor(t, "wait-for-stt", RecognizerArmDelayLong)
 
 	s = Step(t, "collect-events")
 	if err := call.SendWAV(wav); err != nil {
@@ -236,7 +237,8 @@ func TestVerb_Agent_LiveTranscript_OffByDefault(t *testing.T) {
 		s.Fatalf("SendSilence: %v", err)
 	}
 	s.Done()
-	WaitFor(t, "wait-for-stt", RecognizerArmDelay)
+	// the agent starts its recognizer about a second after the answer
+	WaitFor(t, "wait-for-stt", RecognizerArmDelayLong)
 
 	s = Step(t, "collect-events")
 	if err := call.SendWAV(wav); err != nil {
