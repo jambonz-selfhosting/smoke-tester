@@ -146,6 +146,38 @@
       },
       "required": ["type"],
       "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "user_transcript_interim",
+          "description": "Only with `liveTranscript: true` on the agent verb. Sent while the caller is speaking, each time the recognized words change."
+        },
+        "transcript": {
+          "type": "string",
+          "description": "Everything recognized so far in the caller's current utterance."
+        }
+      },
+      "required": ["type", "transcript"],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "agent_speech_progress",
+          "description": "Only with `liveTranscript: true` on the agent verb. Sent while the assistant is speaking, each time the caller has heard more words of the reply."
+        },
+        "spoken_text": {
+          "type": "string",
+          "description": "Everything spoken so far in this stretch of speech."
+        },
+        "spoken_estimated": {
+          "type": "boolean",
+          "description": "False when the position comes from the TTS vendor's word timing, true when estimated from playout time."
+        }
+      },
+      "required": ["type", "spoken_text", "spoken_estimated"],
+      "additionalProperties": false
     }
   ]
 }
