@@ -109,6 +109,7 @@ func runAgentLiveTranscript(t *testing.T, opts agentVerbOpts, wantEstimated bool
 
 	s = Step(t, "script-agent-verb")
 	opts.SystemPrompt = liveTranscriptSystem
+	opts.LiveTranscript = true
 	ScriptAgent(sess, opts)
 	s.Done()
 
@@ -191,6 +192,75 @@ func runAgentLiveTranscript(t *testing.T, opts agentVerbOpts, wantEstimated bool
 		s.Errorf("progress stopped at %q of %q", last, reply)
 	}
 	s.Logf("%d interims, %d progress events, last %q", len(interims), len(progress), last)
+	s.Done()
+
+	HangupAndWaitEnded(t, ctx, call)
+}
+
+// TestVerb_Agent_LiveTranscript_OffByDefault — an agent that does not set
+// liveTranscript gets the usual events of a turn and none of the live ones.
+//
+// Steps:
+//  1. preflight-skips
+//  2. script-agent-verb (no liveTranscript)
+//  3. place-call, answer, wait for the recognizer
+//  4. send-prompt-wav, collect events until turn_end
+//  5. assert-no-live-events
+func TestVerb_Agent_LiveTranscript_OffByDefault(t *testing.T) {
+	t.Parallel()
+	requireWebhook(t)
+	s := Step(t, "preflight-skips")
+	if !agentSkipPreflight(t, s) {
+		return
+	}
+	s.Done()
+
+	ctx := WithTimeout(t, 90*time.Second)
+	uas := claimUAS(t, ctx)
+	wav, err := tts.EnsureWAV(ctx, "testdata/agent", liveTranscriptPrompt, tts.PromptOptions{Model: "aura-asteria-en"})
+	if err != nil {
+		t.Fatalf("EnsureWAV: %v", err)
+	}
+	_, sess := claimSession(t)
+
+	s = Step(t, "script-agent-verb")
+	ScriptAgent(sess, agentVerbOpts{SystemPrompt: liveTranscriptSystem})
+	s.Done()
+
+	s = Step(t, "place-call")
+	call := placeWebhookCallTo(ctx, t, uas, sess, withTimeLimit(60))
+	if err := call.Answer(); err != nil {
+		s.Fatalf("Answer: %v", err)
+	}
+	if err := call.SendSilence(); err != nil {
+		s.Fatalf("SendSilence: %v", err)
+	}
+	s.Done()
+	WaitFor(t, "wait-for-stt", RecognizerArmDelay)
+
+	s = Step(t, "collect-events")
+	if err := call.SendWAV(wav); err != nil {
+		s.Fatalf("SendWAV: %v", err)
+	}
+	if err := call.SendSilence(); err != nil {
+		s.Fatalf("SendSilence: %v", err)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	cbs := WaitCallbacksUntil(cctx, sess, func(c []webhook.Callback) bool {
+		return len(findAgentEvents(c, "turn_end")) > 0
+	})
+	cancel()
+	s.Done()
+
+	s = Step(t, "assert-no-live-events")
+	if len(findAgentEvents(cbs, "user_transcript")) == 0 || len(findAgentEvents(cbs, "turn_end")) == 0 {
+		s.Fatalf("the turn did not complete: %s", summarizeEventTypes(cbs))
+	}
+	for _, typ := range []string{"user_transcript_interim", "agent_speech_progress"} {
+		if n := len(findAgentEvents(cbs, typ)); n > 0 {
+			s.Errorf("got %d %s events without liveTranscript", n, typ)
+		}
+	}
 	s.Done()
 
 	HangupAndWaitEnded(t, ctx, call)

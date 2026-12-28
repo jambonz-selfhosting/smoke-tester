@@ -113,6 +113,7 @@ type agentVerbOpts struct {
 	LLMAuth           map[string]any // replaces the default inline auth
 	LLMFallback       []map[string]any
 	FallbackTimeoutMs *int
+	LiveTranscript    bool // also send user_transcript_interim / agent_speech_progress
 }
 
 // buildAgentVerb builds the verb-map jambonz will run. Centralised here so
@@ -179,6 +180,9 @@ func buildAgentVerb(opts agentVerbOpts) map[string]any {
 	)
 	if opts.ToolURL != "" {
 		verb["toolHook"] = opts.ToolURL
+	}
+	if opts.LiveTranscript {
+		verb["liveTranscript"] = true
 	}
 	if opts.NoResponseTimeout != nil {
 		verb["noResponseTimeout"] = *opts.NoResponseTimeout

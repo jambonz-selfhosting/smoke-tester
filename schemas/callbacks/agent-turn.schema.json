@@ -151,7 +151,7 @@
       "properties": {
         "type": {
           "const": "user_transcript_interim",
-          "description": "Sent while the caller is speaking, each time the recognized words change."
+          "description": "Only with `liveTranscript: true` on the agent verb. Sent while the caller is speaking, each time the recognized words change."
         },
         "transcript": {
           "type": "string",
@@ -165,7 +165,7 @@
       "properties": {
         "type": {
           "const": "agent_speech_progress",
-          "description": "Sent while the assistant is speaking, each time the caller has heard more words of the reply."
+          "description": "Only with `liveTranscript: true` on the agent verb. Sent while the assistant is speaking, each time the caller has heard more words of the reply."
         },
         "spoken_text": {
           "type": "string",
