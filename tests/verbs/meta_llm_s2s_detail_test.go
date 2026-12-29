@@ -136,6 +136,62 @@ func metaS2SHangupInterrupted(t *testing.T, cutInOn string) {
 	s.Done()
 }
 
+// TestVerb_LLM_Meta_HangupByeOverGoodbye: a caller who only says "bye" over the
+// goodbye calls the hangup off, but Meta asks for it again and the call ends.
+func TestVerb_LLM_Meta_HangupByeOverGoodbye(t *testing.T) {
+	t.Parallel()
+	requireWebhook(t)
+	if !metaS2SPreflight(t) {
+		return
+	}
+	ctx := WithTimeout(t, 120*time.Second)
+	uas := claimUAS(t, ctx)
+	_, sess := claimSession(t)
+
+	s := Step(t, "say-bye-over-the-goodbye")
+	byeWAV := metaS2SCallerWAV(s, ctx, "hangup", hangupCallerUtterance)
+	overWAV := metaS2SCallerWAV(s, ctx, "llm", "Bye bye.")
+	verb := metaS2SVerb(SessionURL(sess, "llm"), map[string]any{
+		"instructions": "You are a support-line assistant. When the caller says goodbye, " +
+			"call the hangup tool and say a long farewell of four full sentences: thank them, recap, wish them well, say goodbye.",
+	}, "hangup", map[string]any{"reason": hangupAppReason},
+		"eventHook", SessionURL(sess, "llm-meta-event"),
+		"events", []string{"conversation.delegation.created", "delegation.tool_call", "output_audio.playback_stopped"})
+	sess.ScriptCallHook(WithWarmupScript(webhook.Script{verb}))
+	SessionAckEmpty(sess, "llm")
+	SessionAckEmpty(sess, "llm-meta-event")
+	call := placeWebhookCallTo(ctx, t, uas, sess, withTimeLimit(110))
+	if err := call.Answer(); err != nil {
+		s.Fatalf("Answer: %v", err)
+	}
+	metaS2SSpeak(s, call, byeWAV)
+	started := func(cbs []webhook.Callback) bool { return len(metaS2SEvents(cbs, "conversation.delegation.created")) > 0 }
+	startCtx, cancelStart := context.WithTimeout(ctx, 20*time.Second)
+	defer cancelStart()
+	if !started(WaitCallbacksUntil(startCtx, sess, started)) {
+		s.Fatalf("the agent never got to the goodbye")
+	}
+	if err := call.SendWAV(overWAV); err != nil {
+		s.Fatalf("SendWAV: %v", err)
+	}
+	if err := call.SendSilence(); err != nil {
+		s.Fatalf("SendSilence: %v", err)
+	}
+	// well before the call's time limit, which would also end it
+	byeCtx, cancelBye := context.WithTimeout(ctx, 40*time.Second)
+	defer cancelBye()
+	waitServerBye(s, byeCtx, call)
+	assertServerHangup(s, call, "")
+	interrupted := false
+	for _, cb := range metaS2SEvents(DrainCallbacks(sess, 2*time.Second), "output_audio.playback_stopped") {
+		interrupted = interrupted || cb.String("completion_reason") == "interrupted"
+	}
+	if !interrupted {
+		s.Errorf("the goodbye was not interrupted, so this run proves nothing")
+	}
+	s.Done()
+}
+
 // TestVerb_LLM_Meta_Handoff: the injected transfer_to_human tool dials the
 // target and bridges; the llm actionHook reports "transferred".
 func TestVerb_LLM_Meta_Handoff(t *testing.T) {
