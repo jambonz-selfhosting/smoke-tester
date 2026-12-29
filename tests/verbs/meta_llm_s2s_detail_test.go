@@ -52,6 +52,18 @@ func TestVerb_LLM_Meta_Hangup(t *testing.T) {
 // answered, not hung up on, and a later goodbye still ends the call.
 func TestVerb_LLM_Meta_HangupInterrupted(t *testing.T) {
 	t.Parallel()
+	metaS2SHangupInterrupted(t, "delegation.tool_call")
+}
+
+// TestVerb_LLM_Meta_HangupInterruptedEarly: the same, but the caller cuts in as
+// the goodbye starts, when Meta has usually not sent the hangup call yet.
+func TestVerb_LLM_Meta_HangupInterruptedEarly(t *testing.T) {
+	t.Parallel()
+	metaS2SHangupInterrupted(t, "conversation.delegation.created")
+}
+
+// metaS2SHangupInterrupted makes the caller cut in on the given event.
+func metaS2SHangupInterrupted(t *testing.T, cutInOn string) {
 	requireWebhook(t)
 	if !metaS2SPreflight(t) {
 		return
@@ -68,7 +80,7 @@ func TestVerb_LLM_Meta_HangupInterrupted(t *testing.T) {
 			"call the hangup tool and say a long farewell of four full sentences: thank them, recap, wish them well, say goodbye.",
 	}, "hangup", map[string]any{"reason": hangupAppReason},
 		"eventHook", SessionURL(sess, "llm-meta-event"),
-		"events", []string{"delegation.tool_call", "output_audio.playback_stopped"})
+		"events", []string{cutInOn, "delegation.tool_call", "output_audio.playback_stopped"})
 	sess.ScriptCallHook(WithWarmupScript(webhook.Script{verb}))
 	SessionAckEmpty(sess, "llm")
 	SessionAckEmpty(sess, "llm-meta-event")
@@ -79,9 +91,9 @@ func TestVerb_LLM_Meta_HangupInterrupted(t *testing.T) {
 	metaS2SSpeak(s, call, byeWAV)
 	toolCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	asked := func(cbs []webhook.Callback) bool { return len(metaS2SEvents(cbs, "delegation.tool_call")) > 0 }
+	asked := func(cbs []webhook.Callback) bool { return len(metaS2SEvents(cbs, cutInOn)) > 0 }
 	if !asked(WaitCallbacksUntil(toolCtx, sess, asked)) {
-		s.Fatalf("the agent never asked to hang up")
+		s.Fatalf("the agent never got to the goodbye: no %s event", cutInOn)
 	}
 	s.Done()
 
