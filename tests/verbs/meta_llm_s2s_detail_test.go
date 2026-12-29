@@ -402,8 +402,8 @@ func TestVerb_LLM_Meta_BargeIn(t *testing.T) {
 	if !interrupted {
 		s.Errorf("the story was not cut off by the caller")
 	}
-	if len(metaS2SEvents(cbs, "user_interruption")) == 0 {
-		s.Errorf("no user_interruption event")
+	if n := len(metaS2SEvents(cbs, "user_interruption")); n != 1 {
+		s.Errorf("got %d user_interruption events, want 1", n)
 	}
 	AssertTranscriptHasMost(s, ctx, recPath, 1, "paris")
 	s.Done()
