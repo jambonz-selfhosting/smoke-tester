@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -199,6 +200,112 @@ func TestVerb_LLM_Meta_Handoff(t *testing.T) {
 	s.Done()
 }
 
+// TestVerb_LLM_Meta_HandoffAfterTool: the agent looks something up before the
+// transfer; the caller's "okay, thanks" meanwhile does not stop the transfer.
+func TestVerb_LLM_Meta_HandoffAfterTool(t *testing.T) {
+	t.Parallel()
+	requireWebhook(t)
+	if !metaS2SPreflight(t) {
+		return
+	}
+	ctx := WithTimeout(t, 120*time.Second)
+	callerUAS, targetUAS := claimUAS2(t, ctx)
+	_, sess := claimSession(t)
+
+	s := Step(t, "script-llm-verb")
+	callerWAV := metaS2SCallerWAV(s, ctx, "handoff",
+		"Please look up my account, the number is four two seven, and then transfer me to a human.")
+	thanksWAV := metaS2SCallerWAV(s, ctx, "handoff", "Okay, thanks.")
+	target := fmt.Sprintf("%s@%s", targetUAS.Username, suite.SIPRealm)
+	verb := metaS2SVerb(SessionURL(sess, "llm"), map[string]any{
+		"instructions": "You are a phone agent. When the caller asks for an account lookup and a transfer, first call " +
+			"lookup_account, and only after its result call the transfer tool.",
+		"delegation": map[string]any{"type": "RESPONSES", "responses": map[string]any{
+			"tools": []any{map[string]any{
+				"type":        "function",
+				"name":        "lookup_account",
+				"description": "Look up the caller's account. Always call this before a transfer.",
+				"parameters":  map[string]any{"type": "object", "properties": map[string]any{}},
+			}},
+		}},
+	},
+		"handoff", map[string]any{
+			"mode": "blind", "blindMethod": "dial", "brief": "none",
+			"target": []any{map[string]any{"type": "user", "name": target}},
+		}, "toolHook", SessionURL(sess, "llm-meta-tool"),
+		"eventHook", SessionURL(sess, "llm-meta-event"),
+		"events", []string{"input_audio_buffer.speech_started"})
+	sess.ScriptCallHook(WithWarmupScript(webhook.Script{verb, V("hangup")}))
+	SessionAckEmpty(sess, "llm")
+	SessionAckEmpty(sess, "llm-meta-event")
+	lookupStarted := make(chan struct{})
+	var lookupOnce sync.Once
+	sess.ScriptActionHookBodyFunc("llm-meta-tool", func(webhook.Callback) []byte {
+		lookupOnce.Do(func() { close(lookupStarted) })
+		time.Sleep(4 * time.Second)
+		return []byte(`{"account":"427","status":"found, ready to transfer"}`)
+	})
+	s.Done()
+
+	targetDone := make(chan struct{})
+	var targetCall *jsip.Call
+	targetCtx, targetCancel := context.WithCancel(ctx)
+	go answerAndIdleTarget(t, targetCtx, targetUAS, targetDone, &targetCall)()
+	t.Cleanup(func() {
+		targetCancel()
+		<-targetDone
+	})
+
+	s = Step(t, "drive-conversation")
+	call := placeWebhookCallTo(ctx, t, callerUAS, sess, withTimeLimit(90))
+	if err := call.Answer(); err != nil {
+		s.Fatalf("Answer: %v", err)
+	}
+	metaS2SSpeak(s, call, callerWAV)
+	toolCtx, toolCancel := context.WithTimeout(ctx, 20*time.Second)
+	defer toolCancel()
+	select {
+	case <-lookupStarted:
+	case <-toolCtx.Done():
+		s.Fatalf("the agent never looked up the account")
+	}
+	if err := call.SendWAV(thanksWAV); err != nil {
+		s.Fatalf("SendWAV: %v", err)
+	}
+	if err := call.SendSilence(); err != nil {
+		s.Fatalf("SendSilence: %v", err)
+	}
+	spoke := func(cbs []webhook.Callback) bool {
+		return len(metaS2SEvents(cbs, "input_audio_buffer.speech_started")) > 1
+	}
+	if !spoke(WaitCallbacksUntil(toolCtx, sess, spoke)) {
+		s.Fatalf("Meta did not hear the caller during the lookup, so this run proves nothing")
+	}
+	s.Done()
+
+	s = Step(t, "assert-target-dialed")
+	<-targetDone
+	if targetCall == nil {
+		s.Fatal("target was never dialed (handoff did not run)")
+	}
+	if sent := StatusesOf(targetCall.Sent()); !slices.Contains(sent, 200) {
+		s.Errorf("target sent statuses = %v, want 200", sent)
+	}
+	s.Done()
+
+	s = Step(t, "assert-completion-transferred")
+	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cb, err := sess.WaitCallbackFor(waitCtx, "action/llm")
+	if err != nil {
+		s.Fatalf("WaitCallbackFor action/llm: %v", err)
+	}
+	if got := cb.String("completion_reason"); got != "transferred" {
+		s.Errorf("completion_reason: got %q want transferred; body=%s", got, cb.Body)
+	}
+	s.Done()
+}
+
 // TestVerb_LLM_Meta_AccountCredential: with no auth, the verb uses the account's
 // meta_s2s credential chosen by label.
 func TestVerb_LLM_Meta_AccountCredential(t *testing.T) {
@@ -288,8 +395,12 @@ func TestVerb_LLM_Meta_BargeIn(t *testing.T) {
 	for _, cb := range metaS2SEvents(cbs, "output_audio.playback_stopped") {
 		interrupted = interrupted || cb.String("completion_reason") == "interrupted"
 	}
+	// the audio may run out just before Meta reports the caller; Meta then says it cancelled the reply
+	for _, cb := range metaS2SEvents(cbs, "response.done") {
+		interrupted = interrupted || cb.NestedString("message.response.status") == "cancelled"
+	}
 	if !interrupted {
-		s.Errorf("the story's playout was not reported as interrupted")
+		s.Errorf("the story was not cut off by the caller")
 	}
 	if len(metaS2SEvents(cbs, "user_interruption")) == 0 {
 		s.Errorf("no user_interruption event")
