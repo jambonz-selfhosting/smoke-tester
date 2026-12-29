@@ -1,0 +1,315 @@
+//go:build detail
+
+package verbs
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jambonz-selfhosting/smoke-tester/internal/provision"
+	jsip "github.com/jambonz-selfhosting/smoke-tester/internal/sip"
+	"github.com/jambonz-selfhosting/smoke-tester/internal/webhook"
+)
+
+// TestVerb_LLM_Meta_Hangup: the injected hangup tool ends the call with a server
+// BYE, with no delegation configured by the application.
+func TestVerb_LLM_Meta_Hangup(t *testing.T) {
+	t.Parallel()
+	requireWebhook(t)
+	if !metaS2SPreflight(t) {
+		return
+	}
+	ctx := WithTimeout(t, 120*time.Second)
+	uas := claimUAS(t, ctx)
+	_, sess := claimSession(t)
+
+	s := Step(t, "drive-conversation")
+	callerWAV := metaS2SCallerWAV(s, ctx, "hangup", hangupCallerUtterance)
+	verb := metaS2SVerb(SessionURL(sess, "llm"), map[string]any{"instructions": hangupRealtimePrompt},
+		"hangup", map[string]any{"reason": hangupAppReason})
+	sess.ScriptCallHook(WithWarmupScript(webhook.Script{verb}))
+	SessionAckEmpty(sess, "llm")
+	call := placeWebhookCallTo(ctx, t, uas, sess, withTimeLimit(90))
+	if err := call.Answer(); err != nil {
+		s.Fatalf("Answer: %v", err)
+	}
+	metaS2SSpeak(s, call, callerWAV)
+	waitServerBye(s, ctx, call)
+	s.Done()
+
+	s = Step(t, "assert-hangup")
+	assertServerHangup(s, call, "")
+	assertCompletionHangup(s, ctx, sess, "llm")
+	s.Done()
+}
+
+// TestVerb_LLM_Meta_Handoff: the injected transfer_to_human tool dials the
+// target and bridges; the llm actionHook reports "transferred".
+func TestVerb_LLM_Meta_Handoff(t *testing.T) {
+	t.Parallel()
+	requireWebhook(t)
+	if !metaS2SPreflight(t) {
+		return
+	}
+	ctx := WithTimeout(t, 120*time.Second)
+	callerUAS, targetUAS := claimUAS2(t, ctx)
+	_, sess := claimSession(t)
+
+	s := Step(t, "script-llm-verb")
+	callerWAV := metaS2SCallerWAV(s, ctx, "handoff", handoffCallerUtterance)
+	target := fmt.Sprintf("%s@%s", targetUAS.Username, suite.SIPRealm)
+	verb := metaS2SVerb(SessionURL(sess, "llm"), map[string]any{"instructions": handoffRealtimePrompt},
+		"handoff", map[string]any{
+			"mode": "blind", "blindMethod": "dial", "brief": "none",
+			"target": []any{map[string]any{"type": "user", "name": target}},
+		})
+	sess.ScriptCallHook(WithWarmupScript(webhook.Script{verb, V("hangup")}))
+	SessionAckEmpty(sess, "llm")
+	s.Done()
+
+	targetDone := make(chan struct{})
+	var targetCall *jsip.Call
+	targetCtx, targetCancel := context.WithCancel(ctx)
+	go answerAndIdleTarget(t, targetCtx, targetUAS, targetDone, &targetCall)()
+	t.Cleanup(func() {
+		targetCancel()
+		<-targetDone
+	})
+
+	s = Step(t, "drive-conversation")
+	call := placeWebhookCallTo(ctx, t, callerUAS, sess, withTimeLimit(90))
+	if err := call.Answer(); err != nil {
+		s.Fatalf("Answer: %v", err)
+	}
+	metaS2SSpeak(s, call, callerWAV)
+	s.Done()
+
+	s = Step(t, "assert-target-dialed")
+	<-targetDone
+	if targetCall == nil {
+		s.Fatal("target was never dialed (handoff did not run)")
+	}
+	if sent := StatusesOf(targetCall.Sent()); !slices.Contains(sent, 200) {
+		s.Errorf("target sent statuses = %v, want 200", sent)
+	}
+	s.Done()
+
+	s = Step(t, "assert-completion-transferred")
+	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cb, err := sess.WaitCallbackFor(waitCtx, "action/llm")
+	if err != nil {
+		s.Fatalf("WaitCallbackFor action/llm: %v", err)
+	}
+	if got := cb.String("completion_reason"); got != "transferred" {
+		s.Errorf("completion_reason: got %q want transferred; body=%s", got, cb.Body)
+	}
+	s.Done()
+}
+
+// TestVerb_LLM_Meta_AccountCredential: with no auth, the verb uses the account's
+// meta_s2s credential chosen by label.
+func TestVerb_LLM_Meta_AccountCredential(t *testing.T) {
+	t.Parallel()
+	requireWebhook(t)
+	if !metaS2SPreflight(t) {
+		return
+	}
+	ctx := WithTimeout(t, 120*time.Second)
+	uas := claimUAS(t, ctx)
+	_, sess := claimSession(t)
+
+	s := Step(t, "script-llm-without-auth")
+	label := "it-meta-s2s-" + provision.RunID()
+	client.ManagedAccountLlmCredential(t, ctx, suite.AccountSID, map[string]any{
+		"vendor": "meta_s2s", "label": label, "api_key": cfg.MetaLlmAPIKey,
+	})
+	verb := metaS2SVerb(SessionURL(sess, "llm"), map[string]any{"instructions": "You are a brief phone assistant."})
+	delete(verb, "auth")
+	verb["label"] = label
+	sess.ScriptCallHook(WithWarmupScript(webhook.Script{verb, V("hangup")}))
+	SessionAckEmpty(sess, "llm")
+	s.Done()
+
+	s = Step(t, "place-call")
+	call := placeWebhookCallTo(ctx, t, uas, sess, withTimeLimit(60))
+	if err := call.Answer(); err != nil {
+		s.Fatalf("Answer: %v", err)
+	}
+	recPath := filepath.Join(t.TempDir(), "meta-account-cred.pcm")
+	if err := call.StartRecording(recPath); err != nil {
+		s.Fatalf("StartRecording: %v", err)
+	}
+	if err := call.SendSilence(); err != nil {
+		s.Fatalf("SendSilence: %v", err)
+	}
+	time.Sleep(12 * time.Second)
+	call.StopRecording()
+	s.Done()
+
+	HangupAndWaitEnded(t, ctx, call)
+
+	s = Step(t, "assert-greeting-heard")
+	AssertTranscriptHasMost(s, ctx, recPath, 1, "juniper", "pineapple")
+	s.Done()
+}
+
+// TestVerb_LLM_Meta_BargeIn: the caller cuts into a long story; its playout stops
+// as interrupted and the caller's question is answered.
+func TestVerb_LLM_Meta_BargeIn(t *testing.T) {
+	t.Parallel()
+	requireWebhook(t)
+	if !metaS2SPreflight(t) {
+		return
+	}
+	ctx := WithTimeout(t, 120*time.Second)
+	uas := claimUAS(t, ctx)
+	_, sess := claimSession(t)
+
+	s := Step(t, "drive-conversation")
+	wav := metaS2SCallerWAV(s, ctx, "llm", "Stop the story please. What is the capital city of France?")
+	verb := metaS2SVerb(SessionURL(sess, "llm"), map[string]any{"instructions": "You are a storyteller on the phone."},
+		"eventHook", SessionURL(sess, "llm-meta-event"), "events", []string{"all"})
+	verb["llmOptions"].(map[string]any)["response_create"] = map[string]any{
+		"instructions": "Tell a story about a lighthouse keeper that lasts at least one minute.",
+	}
+	sess.ScriptCallHook(WithWarmupScript(webhook.Script{verb, V("hangup")}))
+	SessionAckEmpty(sess, "llm")
+	SessionAckEmpty(sess, "llm-meta-event")
+	call := placeWebhookCallTo(ctx, t, uas, sess, withTimeLimit(90))
+	if err := call.Answer(); err != nil {
+		s.Fatalf("Answer: %v", err)
+	}
+	metaS2SSpeak(s, call, wav)
+	recPath := filepath.Join(t.TempDir(), "meta-barge.pcm")
+	if err := call.StartRecording(recPath); err != nil {
+		s.Fatalf("StartRecording: %v", err)
+	}
+	cbs := DrainCallbacks(sess, 10*time.Second)
+	call.StopRecording()
+	s.Done()
+
+	HangupAndWaitEnded(t, ctx, call)
+
+	s = Step(t, "assert-interrupted-and-answered")
+	interrupted := false
+	for _, cb := range metaS2SEvents(cbs, "output_audio.playback_stopped") {
+		interrupted = interrupted || cb.String("completion_reason") == "interrupted"
+	}
+	if !interrupted {
+		s.Errorf("the story's playout was not reported as interrupted")
+	}
+	if len(metaS2SEvents(cbs, "user_interruption")) == 0 {
+		s.Errorf("no user_interruption event")
+	}
+	AssertTranscriptHasMost(s, ctx, recPath, 1, "paris")
+	s.Done()
+}
+
+// TestVerb_LLM_Meta_BadKey: a refused key ends the verb with Meta's reason and
+// the next verb runs.
+func TestVerb_LLM_Meta_BadKey(t *testing.T) {
+	t.Parallel()
+	requireWebhook(t)
+	if !metaS2SPreflight(t) {
+		return
+	}
+	ctx := WithTimeout(t, 90*time.Second)
+	uas := claimUAS(t, ctx)
+	_, sess := claimSession(t)
+
+	s := Step(t, "place-call")
+	verb := metaS2SVerb(SessionURL(sess, "llm"), map[string]any{})
+	verb["auth"] = map[string]any{"apiKey": "not-a-key"}
+	sess.ScriptCallHook(WithWarmupScript(webhook.Script{verb, V("hangup")}))
+	SessionAckEmpty(sess, "llm")
+	call := placeWebhookCallTo(ctx, t, uas, sess, withTimeLimit(60))
+	if err := call.Answer(); err != nil {
+		s.Fatalf("Answer: %v", err)
+	}
+	if err := call.SendSilence(); err != nil {
+		s.Fatalf("SendSilence: %v", err)
+	}
+	s.Done()
+
+	s = Step(t, "assert-session-refused")
+	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cb, err := sess.WaitCallbackFor(waitCtx, "action/llm")
+	if err != nil {
+		s.Fatalf("WaitCallbackFor action/llm: %v", err)
+	}
+	if got := cb.String("completion_reason"); got != "session refused" {
+		s.Errorf("completion_reason: got %q want %q; body=%s", got, "session refused", cb.Body)
+	}
+	if cb.NestedString("error.message") == "" {
+		s.Errorf("no error.message; body=%s", cb.Body)
+	}
+	waitServerBye(s, ctx, call)
+	s.Done()
+}
+
+// TestVerb_LLM_Meta_LongCallerTurn: Meta echoes the caller's whole turn as base64
+// audio in one frame; past about 65 s that is over 4 MB and must not end the call.
+func TestVerb_LLM_Meta_LongCallerTurn(t *testing.T) {
+	t.Parallel()
+	requireWebhook(t)
+	if !metaS2SPreflight(t) {
+		return
+	}
+	ctx := WithTimeout(t, 240*time.Second)
+	uas := claimUAS(t, ctx)
+	_, sess := claimSession(t)
+
+	s := Step(t, "drive-conversation")
+	line := "and then we walked along the river past the old stone bridge and the red mill and the quiet orchard, "
+	wav := metaS2SCallerWAV(s, ctx, "llm", "Let me tell you about my trip, "+strings.Repeat(line, 16)+
+		"so tell me, what is the capital city of France?")
+	verb := metaS2SVerb(SessionURL(sess, "llm"), map[string]any{
+		"instructions": "You are a patient phone assistant. Answer the caller's question in one full sentence.",
+		"audio": map[string]any{"input": map[string]any{"turn_detection": map[string]any{
+			"create_response": true,
+			"vad_settings":    map[string]any{"type": "native_vad", "endpointing_delay_ms": 1000},
+		}}},
+	}, "eventHook", SessionURL(sess, "llm-meta-event"), "events", []string{"all"})
+	sess.ScriptCallHook(WithWarmupScript(webhook.Script{verb, V("hangup")}))
+	SessionAckEmpty(sess, "llm")
+	SessionAckEmpty(sess, "llm-meta-event")
+	call := placeWebhookCallTo(ctx, t, uas, sess, withTimeLimit(200))
+	if err := call.Answer(); err != nil {
+		s.Fatalf("Answer: %v", err)
+	}
+	started := time.Now()
+	metaS2SSpeak(s, call, wav)
+	spoke := time.Since(started) - metaS2SGreetWait
+	recPath := filepath.Join(t.TempDir(), "meta-long.pcm")
+	if err := call.StartRecording(recPath); err != nil {
+		s.Fatalf("StartRecording: %v", err)
+	}
+	cbs := DrainCallbacks(sess, 12*time.Second)
+	call.StopRecording()
+	s.Logf("the caller spoke for %s", spoke)
+	if spoke < 68*time.Second {
+		s.Errorf("the caller's turn is too short to pass 4 MB: %s", spoke)
+	}
+	s.Done()
+
+	HangupAndWaitEnded(t, ctx, call)
+
+	s = Step(t, "assert-answered")
+	longest := 0
+	for _, cb := range metaS2SEvents(cbs, "conversation.item.input_audio_transcription.completed") {
+		longest = max(longest, strings.Count(strings.ToLower(cb.NestedString("message.transcript")), "river"))
+	}
+	s.Logf("longest turn repeats the line %d times", longest)
+	if longest < 12 {
+		s.Errorf("the caller's speech was not one long turn (%d repeats)", longest)
+	}
+	AssertTranscriptHasMost(s, ctx, recPath, 1, "paris")
+	s.Done()
+}

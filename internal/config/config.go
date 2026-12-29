@@ -162,6 +162,10 @@ type Settings struct {
 	// the meta tests pass without exercising it — see HasMeta.
 	MetaAPIKey string
 
+	// Optional — Meta Model API key for the llm verb (Muse Realtime Voice).
+	// Unset = those tests pass without exercising it — see HasMetaLlm.
+	MetaLlmAPIKey string
+
 	// Optional — MiniMax TTS API key. Unset = the minimax tests pass without
 	// exercising it — see HasMinimax.
 	MinimaxAPIKey string
@@ -484,6 +488,10 @@ func (s *Settings) HasGnani() bool { return s.GnaniAPIKey != "" }
 // Optional: when the key is unset those tests pass without exercising meta.
 func (s *Settings) HasMeta() bool { return s.MetaAPIKey != "" }
 
+// HasMetaLlm reports whether the Meta Muse Realtime Voice tests can run.
+// Optional: when the key is unset those tests pass without exercising it.
+func (s *Settings) HasMetaLlm() bool { return s.MetaLlmAPIKey != "" }
+
 // HasMinimax reports whether the minimax TTS tests can run.
 // Optional: when the key is unset those tests pass without exercising minimax.
 func (s *Settings) HasMinimax() bool { return s.MinimaxAPIKey != "" }
@@ -727,6 +735,7 @@ func parse() (*Settings, error) {
 		SonioxAPIKey:             os.Getenv("SONIOX_API_KEY"),
 		SaidwireAPIKey:           os.Getenv("SAIDWIRE_API_KEY"),
 		GptLiveAPIKey:            os.Getenv("GPTLIVE_API_KEY"),
+		MetaLlmAPIKey:            os.Getenv("META_LLM_API_KEY"),
 		StudioAPIURL:             strings.TrimRight(os.Getenv("STUDIO_API_URL"), "/"),
 		StudioAccountID:          os.Getenv("STUDIO_ACCOUNT_ID"),
 		StudioSIDFile:            os.Getenv("STUDIO_SID_FILE"),
